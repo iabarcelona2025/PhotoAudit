@@ -4,7 +4,7 @@ import {
   formatHealthLabel,
   formatMatchMethodLabel,
 } from './format';
-import { AuditLogEntry, ComparisonGroup } from './types';
+import { AuditLogEntry, ComparisonGroup, PhotoFileRecord } from './types';
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -110,8 +110,60 @@ export function buildAuditLogCsv(logs: AuditLogEntry[]): string {
   return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
 }
 
+export function buildSingleFolderCsv(records: PhotoFileRecord[]): string {
+  const headers = [
+    'Nombre',
+    'Ruta_Relativa',
+    'Estado',
+    'Formato',
+    'Decodifica',
+    'Marcador_EOF_OK',
+    'Contenedor_RAW_OK',
+    'Preview_Embebido',
+    'Resolucion',
+    'Bytes',
+    'Banda_Gris_Pct',
+    'Hallazgos',
+    'SHA256',
+  ];
+
+  const rows = records.map((r) =>
+    [
+      r.name,
+      r.relativePath,
+      formatHealthLabel(r.health),
+      r.format,
+      r.decodesOk ? 'Sí' : 'No',
+      r.eofMarkerOk === null ? '' : r.eofMarkerOk ? 'Sí' : 'No',
+      r.rawContainerOk === null ? '' : r.rawContainerOk ? 'Sí' : 'No',
+      r.embeddedPreviewFound === null ? '' : r.embeddedPreviewFound ? 'Sí' : 'No',
+      r.width > 0 ? `${r.width}x${r.height}` : '',
+      r.size,
+      r.bandAnalysis ? `${r.bandAnalysis.largestContiguousPercent}%` : '',
+      r.findings.map((f) => `${f.label}: ${f.detail}`).join(' | '),
+      r.sha256,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+}
+
 export function triggerCsvDownload(csvContent: string, filename: string): void {
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function triggerTextDownload(textContent: string, filename: string): void {
+  const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

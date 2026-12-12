@@ -1,10 +1,11 @@
 import { Download, Play } from 'lucide-react';
 
-export type ActiveTab = 'carpetas' | 'decisiones' | 'tabla' | 'registro';
+export type ActiveTab = 'carpetas' | 'analizador' | 'decisiones' | 'tabla' | 'registro';
 
 interface TopBarProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  analyzerIssuesCount: number;
   pendingCount: number;
   totalGroups: number;
   logCount: number;
@@ -17,6 +18,7 @@ interface TopBarProps {
 export function TopBar({
   activeTab,
   onSelectTab,
+  analyzerIssuesCount,
   pendingCount,
   totalGroups,
   logCount,
@@ -27,6 +29,10 @@ export function TopBar({
 }: TopBarProps) {
   const navItems: Array<{ id: ActiveTab; label: string }> = [
     { id: 'carpetas', label: 'Carpetas' },
+    {
+      id: 'analizador',
+      label: analyzerIssuesCount > 0 ? `Analizador (${analyzerIssuesCount})` : 'Analizador',
+    },
     {
       id: 'decisiones',
       label: pendingCount > 0 ? `Decisiones (${pendingCount})` : 'Decisiones',

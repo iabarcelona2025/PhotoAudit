@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  composeDisplayFolderPath,
   formatBytes,
   formatHealthLabel,
   formatMatchMethodLabel,
@@ -27,9 +28,12 @@ import {
 
 interface Step2BackupHunterViewProps {
   primaryLabel: string | null;
+  primaryDisplayPath: string | null;
   problemPhotos: PhotoFileRecord[];
   replacements: ReplacementCandidate[];
   scannedBackupLabels: string[];
+  backupRootPaths: Record<string, string>;
+  onChangeBackupRootPath: (label: string, path: string) => void;
   config: ScanConfig;
   progress: ScanProgress;
   errorBanner: string | null;
@@ -47,9 +51,12 @@ interface Step2BackupHunterViewProps {
 
 export function Step2BackupHunterView({
   primaryLabel,
+  primaryDisplayPath,
   problemPhotos,
   replacements,
   scannedBackupLabels,
+  backupRootPaths,
+  onChangeBackupRootPath,
   config,
   progress,
   errorBanner,
@@ -199,39 +206,65 @@ export function Step2BackupHunterView({
         </div>
 
         {/* Prominent Selected Secondary Folder(s) Path Bar */}
-        {scannedBackupLabels.length > 0 && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
-                  {scannedBackupLabels.length === 1
-                    ? 'Ruta del segundo dispositivo seleccionado'
-                    : `Rutas de dispositivos secundarios analizados (${scannedBackupLabels.length})`}
-                </p>
-                <p className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]">
-                  {scannedBackupLabels.map((lbl) => `/${lbl}/`).join('  ·  ')}
-                </p>
+        {scannedBackupLabels.length > 0 && (() => {
+          const latestBackup = scannedBackupLabels[scannedBackupLabels.length - 1];
+          return (
+            <div className="mt-5 space-y-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3.5 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                      {scannedBackupLabels.length === 1
+                        ? 'Ruta completa del segundo dispositivo seleccionado'
+                        : `Rutas de dispositivos secundarios analizados (${scannedBackupLabels.length})`}
+                    </p>
+                    <p className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]">
+                      {scannedBackupLabels
+                        .map((lbl) => composeDisplayFolderPath(backupRootPaths[lbl] ?? '', lbl))
+                        .join('  ·  ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    Principal:{' '}
+                    <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
+                      {primaryDisplayPath ?? `/${primaryLabel}/`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={onClearBackupSearch}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Limpiar búsqueda
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-3 dark:border-[#3B82F6]/20">
+                <label
+                  htmlFor="step2-root-path"
+                  className="shrink-0 text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
+                >
+                  Ruta raíz de {latestBackup} (opcional):
+                </label>
+                <input
+                  id="step2-root-path"
+                  type="text"
+                  value={backupRootPaths[latestBackup] ?? ''}
+                  onChange={(e) => onChangeBackupRootPath(latestBackup, e.target.value)}
+                  placeholder={`Pega la ruta completa (en Mac: ⌥⌘C en Finder), ej. /Volumes/Disco2/${latestBackup}`}
+                  className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                />
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                Principal:{' '}
-                <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">/{primaryLabel}/</span>
-              </span>
-              <button
-                type="button"
-                disabled={isScanning}
-                onClick={onClearBackupSearch}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Limpiar búsqueda
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Matching options with logical percentage scales */}
         <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">

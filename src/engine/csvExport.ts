@@ -1,4 +1,5 @@
 import {
+  composeFullFilePath,
   formatHealthLabel,
   formatMatchMethodLabel,
   formatReplacementStatus,
@@ -22,13 +23,18 @@ export type ProblemListFormat = 'names' | 'paths' | 'paths_with_reason';
 
 export function buildProblemListText(
   photos: PhotoFileRecord[],
-  format: ProblemListFormat
+  format: ProblemListFormat,
+  rootPath = '',
+  folderLabel: string | null = null
 ): string {
   return photos
     .map((p) => {
       if (format === 'names') return p.name;
-      if (format === 'paths') return p.relativePath;
-      return `${p.relativePath} — [${formatHealthLabel(p.health)}] ${primaryErrorReason(p.findings)}`;
+      const fullPath = rootPath.trim()
+        ? composeFullFilePath(rootPath, folderLabel ?? p.sourceLabel, p.relativePath)
+        : p.relativePath;
+      if (format === 'paths') return fullPath;
+      return `${fullPath} — [${formatHealthLabel(p.health)}] ${primaryErrorReason(p.findings)}`;
     })
     .join('\n');
 }
@@ -143,8 +149,12 @@ export function buildSafeReplacementShellScript(
     '# 2) Copia la foto sana desde <CARPETA_RESPALDO> en su lugar',
     '',
     `# Ajusta estas dos rutas absolutas antes de ejecutar (ej. /Volumes/Disco1/${primaryLabel}):`,
-    `CARPETA_PRINCIPAL=${shellSingleQuote(`/RUTA/A/${primaryLabel}`)}`,
-    `CARPETA_RESPALDO=${shellSingleQuote(`/RUTA/A/${backupLabel}`)}`,
+    `CARPETA_PRINCIPAL=${shellSingleQuote(
+      primaryLabel.startsWith('/') ? primaryLabel.replace(/\/+$/, '') : `/RUTA/A/${primaryLabel}`
+    )}`,
+    `CARPETA_RESPALDO=${shellSingleQuote(
+      backupLabel.startsWith('/') ? backupLabel.replace(/\/+$/, '') : `/RUTA/A/${backupLabel}`
+    )}`,
     '',
     'if [ ! -d "$CARPETA_PRINCIPAL" ] || [ ! -d "$CARPETA_RESPALDO" ]; then',
     '  echo "Edita CARPETA_PRINCIPAL y CARPETA_RESPALDO con tus rutas reales antes de ejecutar."',

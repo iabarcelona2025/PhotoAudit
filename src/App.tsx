@@ -8,6 +8,7 @@ import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import { buildProblemListText, triggerTextDownload } from './engine/csvExport';
 import { createSyntheticDemoDisks } from './engine/demoGenerator';
 import { analyzePhotoFile } from './engine/forensicAnalyzer';
+import { composeDisplayFolderPath } from './engine/format';
 import {
   BrowserFileListAdapter,
   pickNativeDirectory,
@@ -61,6 +62,7 @@ interface ToastNotice {
 
 interface PersistedCatalog {
   primaryLabel: string;
+  primaryRootPath?: string;
   problemPhotos: PhotoFileRecord[];
 }
 
@@ -78,11 +80,15 @@ function loadSavedCatalog(): PersistedCatalog | null {
   return null;
 }
 
-function saveProblemCatalog(primaryLabel: string, problemPhotos: PhotoFileRecord[]): void {
+function saveProblemCatalog(
+  primaryLabel: string,
+  problemPhotos: PhotoFileRecord[],
+  primaryRootPath = ''
+): void {
   try {
     localStorage.setItem(
       STORAGE_CATALOG_KEY,
-      JSON.stringify({ primaryLabel, problemPhotos })
+      JSON.stringify({ primaryLabel, primaryRootPath, problemPhotos })
     );
   } catch {
     // Fallback without thumbnails if storage quota is tight
@@ -90,7 +96,7 @@ function saveProblemCatalog(primaryLabel: string, problemPhotos: PhotoFileRecord
       const compact = problemPhotos.map((p) => ({ ...p, thumbnailUrl: null }));
       localStorage.setItem(
         STORAGE_CATALOG_KEY,
-        JSON.stringify({ primaryLabel, problemPhotos: compact })
+        JSON.stringify({ primaryLabel, primaryRootPath, problemPhotos: compact })
       );
     } catch {
       // Ignore storage quota errors cleanly
@@ -115,6 +121,7 @@ export default function App() {
   // Step 1 state (primary device)
   const [primaryAdapter, setPrimaryAdapter] = useState<DirectoryAdapter | null>(null);
   const [primaryLabel, setPrimaryLabel] = useState<string | null>(() => loadSavedCatalog()?.primaryLabel ?? null);
+  const [primaryRootPath, setPrimaryRootPath] = useState<string>(() => loadSavedCatalog()?.primaryRootPath ?? '');
   const [primaryPhotos, setPrimaryPhotos] = useState<PhotoFileRecord[]>(
     () => loadSavedCatalog()?.problemPhotos ?? []
   );
@@ -126,6 +133,7 @@ export default function App() {
     Record<string, DirectoryAdapter>
   >({});
   const [scannedBackupLabels, setScannedBackupLabels] = useState<string[]>([]);
+  const [backupRootPaths, setBackupRootPaths] = useState<Record<string, string>>({});
   const [step2Progress, setStep2Progress] = useState<ScanProgress>(IDLE_PROGRESS);
   const [step2Error, setStep2Error] = useState<string | null>(null);
   const [replacements, setReplacements] = useState<ReplacementCandidate[]>([]);
@@ -190,10 +198,16 @@ export default function App() {
       const signal = controller.signal;
 
       setPrimaryAdapter(adapter);
-      setPrimaryLabel(adapter.label);
+      setPrimaryLabel((prevLabel) => {
+        if (prevLabel !== adapter.label) {
+          setPrimaryRootPath('');
+        }
+        return adapter.label;
+      });
       setStep1Error(null);
       setReplacements([]);
       setScannedBackupLabels([]);
+      setBackupRootPaths({});
       setBackupAdaptersByLabel({});
       setActiveMatchId(null);
 
@@ -616,11 +630,13 @@ export default function App() {
     abortStep2Ref.current?.abort();
     setPrimaryAdapter(null);
     setPrimaryLabel(null);
+    setPrimaryRootPath('');
     setPrimaryPhotos([]);
     setStep1Progress(IDLE_PROGRESS);
     setStep2Progress(IDLE_PROGRESS);
     setReplacements([]);
     setScannedBackupLabels([]);
+    setBackupRootPaths({});
     setBackupAdaptersByLabel({});
     setActiveMatchId(null);
     simBackupRef.current = null;
@@ -642,18 +658,34 @@ export default function App() {
     setStep2Error(null);
     setReplacements([]);
     setScannedBackupLabels([]);
+    setBackupRootPaths({});
     setBackupAdaptersByLabel({});
     setActiveMatchId(null);
     showToast('Búsqueda en discos secundarios limpiada.');
   }, [showToast]);
 
+  const handleChangePrimaryRootPath = useCallback(
+    (nextPath: string) => {
+      setPrimaryRootPath(nextPath);
+      if (primaryLabel) {
+        saveProblemCatalog(primaryLabel, problemPhotos, nextPath);
+      }
+    },
+    [primaryLabel, problemPhotos]
+  );
+
+  const primaryDisplayPath = useMemo(
+    () => (primaryLabel ? composeDisplayFolderPath(primaryRootPath, primaryLabel) : null),
+    [primaryLabel, primaryRootPath]
+  );
+
   const handleQuickDownloadList = useCallback(() => {
     if (problemPhotos.length === 0) return;
-    const content = buildProblemListText(problemPhotos, 'names') + '\n';
+    const content = buildProblemListText(problemPhotos, 'names', primaryRootPath, primaryLabel) + '\n';
     const stamp = new Date().toISOString().slice(0, 10);
     triggerTextDownload(content, `ficheros_con_errores_${stamp}.txt`);
     showToast(`Lista descargada (${problemPhotos.length} ficheros).`);
-  }, [problemPhotos, showToast]);
+  }, [problemPhotos, primaryRootPath, primaryLabel, showToast]);
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-[#14171F] transition-colors duration-150 dark:bg-[#121316] dark:text-[#F1F3F5]">
@@ -671,7 +703,7 @@ export default function App() {
       <WorkspaceToolbar
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        primaryLabel={primaryLabel}
+        primaryDisplayPath={primaryDisplayPath}
         totalPrimary={primaryPhotos.length}
         problemCount={problemPhotos.length}
         replacementsCount={activeReplacements.length}
@@ -684,6 +716,8 @@ export default function App() {
         {activeView === 'analizar' && (
           <Step1AnalyzerView
             sourceLabel={primaryLabel}
+            rootPath={primaryRootPath}
+            onChangeRootPath={handleChangePrimaryRootPath}
             canRescan={Boolean(primaryAdapter)}
             photos={primaryPhotos}
             config={config}
@@ -705,9 +739,14 @@ export default function App() {
         {activeView === 'buscar' && (
           <Step2BackupHunterView
             primaryLabel={primaryLabel}
+            primaryDisplayPath={primaryDisplayPath}
             problemPhotos={problemPhotos}
             replacements={replacements}
             scannedBackupLabels={scannedBackupLabels}
+            backupRootPaths={backupRootPaths}
+            onChangeBackupRootPath={(label, path) =>
+              setBackupRootPaths((prev) => ({ ...prev, [label]: path }))
+            }
             config={config}
             progress={step2Progress}
             errorBanner={step2Error}
@@ -729,7 +768,7 @@ export default function App() {
 
         {activeView === 'repuestos' && (
           <ReplacementsStudioView
-            primaryLabel={primaryLabel}
+            primaryLabel={primaryDisplayPath ?? primaryLabel}
             primaryAdapter={primaryAdapter}
             backupAdaptersByLabel={backupAdaptersByLabel}
             replacements={replacements}

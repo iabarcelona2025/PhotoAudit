@@ -25,6 +25,8 @@ import {
   triggerTextDownload,
 } from '../engine/csvExport';
 import {
+  composeDisplayFolderPath,
+  composeFullFilePath,
   formatBytes,
   formatFindingCategory,
   formatHealthLabel,
@@ -46,6 +48,8 @@ type ProblemListScope = 'all' | 'damaged' | 'suspect';
 
 interface Step1AnalyzerViewProps {
   sourceLabel: string | null;
+  rootPath: string;
+  onChangeRootPath: (path: string) => void;
   canRescan: boolean;
   photos: PhotoFileRecord[];
   config: ScanConfig;
@@ -71,6 +75,8 @@ function healthColor(health: HealthStatus): string {
 
 export function Step1AnalyzerView({
   sourceLabel,
+  rootPath,
+  onChangeRootPath,
   canRescan,
   photos,
   config,
@@ -118,10 +124,15 @@ export function Step1AnalyzerView({
     };
   }, [photos]);
 
+  const fullFolderPath = useMemo(
+    () => (sourceLabel ? composeDisplayFolderPath(rootPath, sourceLabel) : null),
+    [rootPath, sourceLabel]
+  );
+
   const detectedSubfolders = useMemo(() => {
     const dirs = new Set<string>();
     for (const p of photos) {
-      const idx = p.relativePath.indexOf('/');
+      const idx = p.relativePath.lastIndexOf('/');
       if (idx > 0) {
         dirs.add(p.relativePath.slice(0, idx));
       }
@@ -138,14 +149,17 @@ export function Step1AnalyzerView({
   }, [photos, listScope]);
 
   const problemListText = useMemo(
-    () => buildProblemListText(problemPhotosForList, listFormat),
-    [problemPhotosForList, listFormat]
+    () => buildProblemListText(problemPhotosForList, listFormat, rootPath, sourceLabel),
+    [problemPhotosForList, listFormat, rootPath, sourceLabel]
   );
 
   const formatListEntry = (photo: PhotoFileRecord): string => {
     if (listFormat === 'names') return photo.name;
-    if (listFormat === 'paths') return photo.relativePath;
-    return `${photo.relativePath} — ${formatHealthLabel(photo.health)}: ${primaryErrorReason(photo.findings)}`;
+    const displayPath = rootPath.trim()
+      ? composeFullFilePath(rootPath, sourceLabel ?? photo.sourceLabel, photo.relativePath)
+      : photo.relativePath;
+    if (listFormat === 'paths') return displayPath;
+    return `${displayPath} — ${formatHealthLabel(photo.health)}: ${primaryErrorReason(photo.findings)}`;
   };
 
   const filteredPhotos = useMemo(() => {
@@ -300,43 +314,57 @@ export function Step1AnalyzerView({
         </div>
 
         {/* Prominent Selected Folder Path Bar */}
-        {sourceLabel && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
-                  Ruta de carpeta seleccionada
-                </p>
-                <p
-                  className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]"
-                  title={`/${sourceLabel}/`}
-                >
-                  /{sourceLabel}/
-                </p>
-                {detectedSubfolders.length > 0 && (
-                  <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                    Subcarpetas ({detectedSubfolders.length}):{' '}
-                    {detectedSubfolders.slice(0, 6).map((d) => `${d}/`).join(' · ')}
-                    {detectedSubfolders.length > 6 ? ` · +${detectedSubfolders.length - 6} más` : ''}
+        {sourceLabel && fullFolderPath && (
+          <div className="mt-5 space-y-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3.5 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                    Ruta completa de la carpeta seleccionada
                   </p>
-                )}
+                  <p
+                    className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]"
+                    title={fullFolderPath}
+                  >
+                    {fullFolderPath}
+                  </p>
+                  {detectedSubfolders.length > 0 && (
+                    <p className="break-all font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                      Subcarpetas ({detectedSubfolders.length}):{' '}
+                      {detectedSubfolders.slice(0, 6).map((d) => `${d}/`).join(' · ')}
+                      {detectedSubfolders.length > 6 ? ` · +${detectedSubfolders.length - 6} más` : ''}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                Por seguridad del navegador se muestra la ruta desde la carpeta raíz elegida
-              </span>
               <button
                 type="button"
                 disabled={isScanning}
                 onClick={onClearAnalysis}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Limpiar análisis
               </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-3 dark:border-[#3B82F6]/20">
+              <label
+                htmlFor="step1-root-path"
+                className="shrink-0 text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
+              >
+                Ruta desde la raíz del sistema (opcional):
+              </label>
+              <input
+                id="step1-root-path"
+                type="text"
+                value={rootPath}
+                onChange={(e) => onChangeRootPath(e.target.value)}
+                placeholder={`Pega la ruta completa (en Mac: ⌥⌘C en Finder), ej. /Volumes/MiDisco/Fotos/${sourceLabel}`}
+                className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+              />
             </div>
           </div>
         )}
@@ -632,7 +660,7 @@ export function Step1AnalyzerView({
                     {(
                       [
                         ['names', 'Solo nombres'],
-                        ['paths', 'Rutas relativas'],
+                        ['paths', rootPath.trim() ? 'Rutas completas' : 'Rutas relativas'],
                         ['paths_with_reason', 'Ruta + error'],
                       ] as Array<[ProblemListFormat, string]>
                     ).map(([key, label]) => (

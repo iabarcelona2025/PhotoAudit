@@ -3,7 +3,7 @@ import { FolderOpen, Moon, Sun, Trash2 } from 'lucide-react';
 interface WorkspaceToolbarProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  primaryLabel: string | null;
+  primaryDisplayPath: string | null;
   totalPrimary: number;
   problemCount: number;
   replacementsCount: number;
@@ -15,7 +15,7 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   theme,
   onToggleTheme,
-  primaryLabel,
+  primaryDisplayPath,
   totalPrimary,
   problemCount,
   replacementsCount,
@@ -28,13 +28,13 @@ export function WorkspaceToolbar({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
         {/* Left: Quiet unboxed session summary */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
-          {primaryLabel ? (
+          {primaryDisplayPath ? (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <FolderOpen className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
                 Ruta:{' '}
-                <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
-                  /{primaryLabel}/
+                <strong className="break-all font-mono text-[#14171F] dark:text-[#F1F3F5]">
+                  {primaryDisplayPath}
                 </strong>
               </span>
               <span aria-hidden="true">·</span>

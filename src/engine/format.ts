@@ -86,3 +86,40 @@ export function primaryErrorReason(findings: Array<{ severity: string; label: st
   if (warn) return warn.label;
   return 'Sin errores detectados';
 }
+
+/**
+ * Composes the full displayed folder path from an optional user-provided system root path
+ * (e.g. pasted via Finder ⌥⌘C: "/Volumes/Disco/Fotos/Verano") and the browser-provided folder label.
+ * Avoids duplicating the folder name when the pasted path already ends with it.
+ */
+export function composeDisplayFolderPath(rootPath: string, folderLabel: string): string {
+  const cleanRoot = rootPath.trim().replace(/[\\/]+$/, '');
+  if (!cleanRoot) return `/${folderLabel}/`;
+
+  const isWin = cleanRoot.includes('\\') && !cleanRoot.includes('/');
+  const sep = isWin ? '\\' : '/';
+  const normalizedParts = cleanRoot.split(/[\\/]+/).filter(Boolean);
+  const lastSeg = normalizedParts[normalizedParts.length - 1] ?? '';
+
+  if (lastSeg.toLowerCase() === folderLabel.toLowerCase()) {
+    return `${cleanRoot}${sep}`;
+  }
+  return `${cleanRoot}${sep}${folderLabel}${sep}`;
+}
+
+export function composeFullFilePath(
+  rootPath: string,
+  folderLabel: string | null,
+  relativePath: string
+): string {
+  const cleanRoot = rootPath.trim().replace(/[\\/]+$/, '');
+  if (!cleanRoot) {
+    return folderLabel ? `${folderLabel}/${relativePath}` : relativePath;
+  }
+  const base = folderLabel
+    ? composeDisplayFolderPath(cleanRoot, folderLabel)
+    : `${cleanRoot}/`;
+  const isWin = base.includes('\\') && !base.includes('/');
+  const rel = isWin ? relativePath.replace(/\//g, '\\') : relativePath;
+  return `${base}${rel}`;
+}

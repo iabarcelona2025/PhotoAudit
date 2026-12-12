@@ -2161,43 +2161,106 @@ async function decodeImageSource(
   return attemptDecodeImageOnce(blob);
 }
 
-function computeDHashFromCanvas(
+interface VisualRegionFingerprint {
+  dHash: string;
+  vHash: string;
+  colorSig: number[];
+  entropy: number;
+}
+
+/**
+ * Computes a deterministic multi-layer visual fingerprint for either the full image
+ * or its upper half:
+ * - 64-bit horizontal gradient hash (dHash)
+ * - 64-bit vertical gradient hash (vHash)
+ * - Compact spatial RGB color grid (6x6 for full image, 6x3 for top half)
+ * - Effective visual contrast/entropy (penalizing blown-out pure white or crushed black regions)
+ */
+function computeVisualFingerprintFromCanvas(
   source: CanvasImageSource,
   srcWidth: number,
   srcHeight: number,
   cropTopHalf: boolean
-): string {
-  const c = document.createElement('canvas');
-  c.width = 9;
-  c.height = 8;
+): VisualRegionFingerprint {
+  const sy = 0;
+  const sh = cropTopHalf ? Math.max(4, Math.floor(srcHeight * 0.5)) : srcHeight;
+
+  let dHash = '0000000000000000';
+  let vHash = '0000000000000000';
+  let entropy = 0;
+
+  // 1. 9x9 luminance grid -> horizontal dHash (64b) + vertical vHash (64b) + contrast entropy
+  const cGrad = document.createElement('canvas');
+  cGrad.width = 9;
+  cGrad.height = 9;
   try {
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return '0000000000000000';
+    const ctx = cGrad.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(source, 0, sy, srcWidth, sh, 0, 0, 9, 9);
+      const data = ctx.getImageData(0, 0, 9, 9).data;
 
-    const sy = 0;
-    const sh = cropTopHalf ? Math.max(4, Math.floor(srcHeight * 0.5)) : srcHeight;
-    ctx.drawImage(source, 0, sy, srcWidth, sh, 0, 0, 9, 8);
-    const data = ctx.getImageData(0, 0, 9, 8).data;
+      const gray = new Float32Array(81);
+      let sum = 0;
+      let sum2 = 0;
+      let nonExtremeCount = 0;
 
-    const gray = new Float32Array(72);
-    for (let i = 0; i < 72; i++) {
-      const o = i * 4;
-      gray[i] = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+      for (let i = 0; i < 81; i++) {
+        const o = i * 4;
+        const lum = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+        gray[i] = lum;
+        sum += lum;
+        sum2 += lum * lum;
+        if (lum > 8 && lum < 247) nonExtremeCount++;
+      }
+
+      const mean = sum / 81;
+      const stdDev = Math.sqrt(Math.max(0, sum2 / 81 - mean * mean));
+      const usableRatio = nonExtremeCount / 81;
+      // Scale effective entropy down when a region is mostly blown-out white or crushed black
+      entropy = Math.round(stdDev * Math.min(1, usableRatio / 0.45) * 10) / 10;
+
+      let hBits = 0n;
+      let vBits = 0n;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const cur = gray[y * 9 + x];
+          const right = gray[y * 9 + x + 1];
+          const below = gray[(y + 1) * 9 + x];
+          hBits = (hBits << 1n) | (cur > right ? 1n : 0n);
+          vBits = (vBits << 1n) | (cur > below ? 1n : 0n);
+        }
+      }
+      dHash = hBits.toString(16).padStart(16, '0');
+      vHash = vBits.toString(16).padStart(16, '0');
     }
+  } finally {
+    cGrad.width = 0;
+    cGrad.height = 0;
+  }
 
-    let bits = 0n;
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 8; x++) {
-        const left = gray[y * 9 + x];
-        const right = gray[y * 9 + x + 1];
-        bits = (bits << 1n) | (left > right ? 1n : 0n);
+  // 2. Compact spatial RGB grid (6x6 = 108 values for full image, 6x3 = 54 values for top half)
+  const cw = 6;
+  const ch = cropTopHalf ? 3 : 6;
+  const colorSig: number[] = [];
+  const cCol = document.createElement('canvas');
+  cCol.width = cw;
+  cCol.height = ch;
+  try {
+    const ctx = cCol.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(source, 0, sy, srcWidth, sh, 0, 0, cw, ch);
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      for (let i = 0; i < cw * ch; i++) {
+        const o = i * 4;
+        colorSig.push(data[o], data[o + 1], data[o + 2]);
       }
     }
-    return bits.toString(16).padStart(16, '0');
   } finally {
-    c.width = 0;
-    c.height = 0;
+    cCol.width = 0;
+    cCol.height = 0;
   }
+
+  return { dHash, vHash, colorSig, entropy };
 }
 
 function analyzeHorizontalBands(
@@ -2591,7 +2654,13 @@ export async function analyzePhotoFile(
   let width = headerDims?.width ?? 0;
   let height = headerDims?.height ?? 0;
   let dHash: string | null = null;
+  let vHash: string | null = null;
   let dHashTop: string | null = null;
+  let vHashTop: string | null = null;
+  let colorSig: number[] | null = null;
+  let colorSigTop: number[] | null = null;
+  let visualEntropy = 0;
+  let visualEntropyTop = 0;
   let bandAnalysis: BandAnalysisResult | null = null;
   let thumbnailUrl: string | null = null;
 
@@ -2618,8 +2687,17 @@ export async function analyzePhotoFile(
           }
         }
 
-        dHash = computeDHashFromCanvas(decoded.source, width, height, false);
-        dHashTop = computeDHashFromCanvas(decoded.source, width, height, true);
+        const fullFp = computeVisualFingerprintFromCanvas(decoded.source, width, height, false);
+        const topFp = computeVisualFingerprintFromCanvas(decoded.source, width, height, true);
+        dHash = fullFp.dHash;
+        vHash = fullFp.vHash;
+        colorSig = fullFp.colorSig;
+        visualEntropy = fullFp.entropy;
+        dHashTop = topFp.dHash;
+        vHashTop = topFp.vHash;
+        colorSigTop = topFp.colorSig;
+        visualEntropyTop = topFp.entropy;
+
         bandAnalysis = analyzeHorizontalBands(
           decoded.source,
           width,
@@ -2740,7 +2818,13 @@ export async function analyzePhotoFile(
     bandAnalysis,
     sha256,
     dHash,
+    vHash,
     dHashTop,
+    vHashTop,
+    colorSig,
+    colorSigTop,
+    visualEntropy,
+    visualEntropyTop,
     thumbnailUrl,
   };
 }

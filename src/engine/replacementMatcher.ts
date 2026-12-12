@@ -8,7 +8,7 @@ import {
   ScanConfig,
 } from './types';
 
-export function hammingDistanceHex64(a: string | null, b: string | null): number {
+export function hammingDistanceHex64(a: string | null | undefined, b: string | null | undefined): number {
   if (!a || !b || a.length !== 16 || b.length !== 16) return 64;
   let xor = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
   let dist = 0;
@@ -17,6 +17,92 @@ export function hammingDistanceHex64(a: string | null, b: string | null): number
     dist++;
   }
   return dist;
+}
+
+function popcountHex64(hex: string | null | undefined): number {
+  if (!hex || hex.length !== 16) return 0;
+  let v = BigInt(`0x${hex}`);
+  let count = 0;
+  while (v > 0n) {
+    v &= v - 1n;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Rejects degenerate/collapsed gradient hashes (e.g. blown-out pure white skies or flat regions)
+ * that produce mostly 0s or mostly 1s and collide across unrelated photographs.
+ */
+function isHashInformative(
+  hash: string | null | undefined,
+  entropy: number | undefined,
+  minEntropy = 11
+): boolean {
+  if (!hash || hash.length !== 16) return false;
+  const ones = popcountHex64(hash);
+  if (ones < 6 || ones > 58) return false;
+  if (typeof entropy === 'number' && entropy < minEntropy) return false;
+  return true;
+}
+
+function hasCompatibleAspectRatio(
+  w1: number,
+  h1: number,
+  w2: number,
+  h2: number
+): boolean {
+  if (w1 <= 0 || h1 <= 0 || w2 <= 0 || h2 <= 0) return true;
+  const r1 = w1 / h1;
+  const r2 = w2 / h2;
+  const directDiff = Math.abs(r1 - r2) / Math.max(r1, r2);
+  const rotatedDiff = Math.abs(r1 - 1 / r2) / Math.max(r1, 1 / r2);
+  return Math.min(directDiff, rotatedDiff) <= 0.08;
+}
+
+function compareColorSignatures(
+  sigA: number[] | null | undefined,
+  sigB: number[] | null | undefined
+): { meanAbsDiff: number; corr: number } | null {
+  if (!sigA || !sigB || sigA.length === 0 || sigA.length !== sigB.length) return null;
+  const n = sigA.length;
+  let sumAbs = 0;
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < n; i++) {
+    sumAbs += Math.abs(sigA[i] - sigB[i]);
+    sumA += sigA[i];
+    sumB += sigB[i];
+  }
+  const meanA = sumA / n;
+  const meanB = sumB / n;
+  let cov = 0;
+  let varA = 0;
+  let varB = 0;
+  for (let i = 0; i < n; i++) {
+    const da = sigA[i] - meanA;
+    const db = sigB[i] - meanB;
+    cov += da * db;
+    varA += da * da;
+    varB += db * db;
+  }
+  const denom = Math.sqrt(varA * varB);
+  const corr = denom > 1e-6 ? cov / denom : sumAbs / n < 6 ? 1 : 0;
+  return { meanAbsDiff: sumAbs / n, corr };
+}
+
+/**
+ * Top-half matching is ONLY appropriate when the damaged photo actually exhibits
+ * a flat/gray visual corruption band affecting its lower half.
+ */
+function hasLowerHalfVisualCorruption(problem: PhotoFileRecord): boolean {
+  const band = problem.bandAnalysis;
+  if (!band) return false;
+  return (
+    band.largestContiguousPercent >= 10 &&
+    band.bandStartPercent >= 30 &&
+    band.bandEndPercent >= 68
+  );
 }
 
 export function extractNormalizedExtension(filename: string): string {
@@ -51,7 +137,9 @@ export interface LiveMatchHit {
 /**
  * Checks a single HEALTHY candidate photo from a secondary device against
  * the catalog of damaged/suspect photos found in Step 1.
- * Returns all matching problem photos (typically 0 or 1, preferring strongest match).
+ * Enforces strict extension matching, multi-directional perceptual hashes (dHash + vHash),
+ * spatial RGB color correlation, visual entropy guards against blown-out skies,
+ * and strict lower-band gating for top-half matching.
  */
 export function findMatchesForBackupCandidate(
   candidate: PhotoFileRecord,
@@ -65,6 +153,13 @@ export function findMatchesForBackupCandidate(
   const hits: LiveMatchHit[] = [];
   const candidateNormName = normalizeBaseName(candidate.name);
   const candidateMaxEdge = Math.max(candidate.width, candidate.height);
+
+  // Harmonize color verification thresholds smoothly with the user's similarity slider (maxDHashDistance: 2..19)
+  const sliderRelax = Math.max(0, Math.min(1, (config.maxDHashDistance - 2) / 17));
+  const diffNameMaxColorDiff = 18 + sliderRelax * 14; // ~24.6 at default dist=10
+  const diffNameMinColorCorr = 0.91 - sliderRelax * 0.08; // ~0.87 at default dist=10
+  const sameNameMaxColorDiff = 26 + sliderRelax * 18; // ~34.5 at default dist=10
+  const sameNameMinColorCorr = 0.8 - sliderRelax * 0.12; // ~0.74 at default dist=10
 
   for (const problem of problemPhotos) {
     // Never treat files with different extensions (e.g. .CR2 vs .JPG or .PNG vs .JPG) as replaceable
@@ -83,23 +178,60 @@ export function findMatchesForBackupCandidate(
       continue;
     }
 
+    const sameBaseName = normalizeBaseName(problem.name) === candidateNormName;
+    const aspectOk = hasCompatibleAspectRatio(
+      candidate.width,
+      candidate.height,
+      problem.width,
+      problem.height
+    );
+
     // 1. Exact SHA-256 (unlikely if damaged, but check first)
     if (candidate.sha256 && problem.sha256 && candidate.sha256 === problem.sha256) {
       hits.push({ problemPhoto: problem, matchMethod: 'sha256', hammingDistance: 0 });
       continue;
     }
 
-    // 2. Full perceptual dHash match
-    if (candidate.dHash && problem.dHash) {
-      const dist = hammingDistanceHex64(candidate.dHash, problem.dHash);
-      if (dist <= config.maxDHashDistance) {
-        hits.push({ problemPhoto: problem, matchMethod: 'dhash', hammingDistance: dist });
+    // 2. Full-image perceptual match (horizontal dHash + vertical vHash + spatial RGB color verification)
+    if (aspectOk && candidate.dHash && problem.dHash) {
+      const hDist = hammingDistanceHex64(candidate.dHash, problem.dHash);
+      const hasBothVHash = Boolean(candidate.vHash && problem.vHash);
+      const vDist = hasBothVHash
+        ? hammingDistanceHex64(candidate.vHash, problem.vHash)
+        : hDist;
+      const combinedDist = Math.round((hDist + vDist) / 2);
+
+      const hashesInformative =
+        sameBaseName ||
+        (isHashInformative(candidate.dHash, candidate.visualEntropy, 10) &&
+          isHashInformative(problem.dHash, problem.visualEntropy, 10) &&
+          (!hasBothVHash ||
+            (isHashInformative(candidate.vHash, candidate.visualEntropy, 10) &&
+              isHashInformative(problem.vHash, problem.visualEntropy, 10))));
+
+      const colorCheck = compareColorSignatures(candidate.colorSig, problem.colorSig);
+      const colorOk =
+        !colorCheck ||
+        (sameBaseName
+          ? colorCheck.meanAbsDiff <= sameNameMaxColorDiff && colorCheck.corr >= sameNameMinColorCorr
+          : colorCheck.meanAbsDiff <= diffNameMaxColorDiff && colorCheck.corr >= diffNameMinColorCorr);
+
+      const maxH = config.maxDHashDistance;
+      const maxV = sameBaseName ? config.maxDHashDistance + 2 : config.maxDHashDistance;
+      const maxCombined = sameBaseName
+        ? config.maxDHashDistance
+        : Math.max(2, config.maxDHashDistance - 1);
+
+      if (hashesInformative && colorOk && hDist <= maxH && vDist <= maxV && combinedDist <= maxCombined) {
+        hits.push({ problemPhoto: problem, matchMethod: 'dhash', hammingDistance: combinedDist });
         continue;
       }
     }
 
-    // 3. Top-half dHash + same dimensions (specifically rescues truncated or gray-banded photos)
+    // 3. Top-half visual match — ONLY for photos with real lower-half gray/flat corruption
     if (
+      aspectOk &&
+      hasLowerHalfVisualCorruption(problem) &&
       candidate.dHashTop &&
       problem.dHashTop &&
       candidate.width > 0 &&
@@ -107,30 +239,59 @@ export function findMatchesForBackupCandidate(
       candidate.width === problem.width &&
       candidate.height === problem.height
     ) {
-      const topDist = hammingDistanceHex64(candidate.dHashTop, problem.dHashTop);
-      if (topDist <= config.maxTopDHashDistance) {
+      const topHDist = hammingDistanceHex64(candidate.dHashTop, problem.dHashTop);
+      const hasBothTopVHash = Boolean(candidate.vHashTop && problem.vHashTop);
+      const topVDist = hasBothTopVHash
+        ? hammingDistanceHex64(candidate.vHashTop, problem.vHashTop)
+        : topHDist;
+      const topCombined = Math.round((topHDist + topVDist) / 2);
+
+      // Require informative top-half contrast so blown-out white skies can never collide
+      const topInformative =
+        isHashInformative(candidate.dHashTop, candidate.visualEntropyTop, 13) &&
+        isHashInformative(problem.dHashTop, problem.visualEntropyTop, 13) &&
+        (!hasBothTopVHash ||
+          (isHashInformative(candidate.vHashTop, candidate.visualEntropyTop, 13) &&
+            isHashInformative(problem.vHashTop, problem.visualEntropyTop, 13)));
+
+      const topColorCheck = compareColorSignatures(candidate.colorSigTop, problem.colorSigTop);
+      const topColorOk =
+        !topColorCheck ||
+        (sameBaseName
+          ? topColorCheck.meanAbsDiff <= sameNameMaxColorDiff &&
+            topColorCheck.corr >= sameNameMinColorCorr
+          : topColorCheck.meanAbsDiff <= diffNameMaxColorDiff &&
+            topColorCheck.corr >= diffNameMinColorCorr);
+
+      const maxTop = config.maxTopDHashDistance;
+
+      if (
+        topInformative &&
+        topColorOk &&
+        topHDist <= maxTop &&
+        topVDist <= maxTop &&
+        topCombined <= maxTop
+      ) {
         hits.push({
           problemPhoto: problem,
           matchMethod: 'dhash_top',
-          hammingDistance: topDist,
+          hammingDistance: topCombined,
         });
         continue;
       }
     }
 
-    // 4. Optional normalized filename match (essential when damaged file failed to decode at all)
-    if (config.matchByFilename) {
-      if (normalizeBaseName(problem.name) === candidateNormName) {
-        const dist =
-          candidate.dHash && problem.dHash
-            ? hammingDistanceHex64(candidate.dHash, problem.dHash)
-            : null;
-        hits.push({
-          problemPhoto: problem,
-          matchMethod: 'filename',
-          hammingDistance: dist,
-        });
-      }
+    // 4. Optional normalized filename + same-extension match (essential when damaged file failed to decode at all)
+    if (config.matchByFilename && sameBaseName) {
+      const dist =
+        candidate.dHash && problem.dHash
+          ? hammingDistanceHex64(candidate.dHash, problem.dHash)
+          : null;
+      hits.push({
+        problemPhoto: problem,
+        matchMethod: 'filename',
+        hammingDistance: dist,
+      });
     }
   }
 

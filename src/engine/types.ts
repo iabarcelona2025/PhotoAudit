@@ -73,7 +73,13 @@ export interface PhotoFileRecord {
   bandAnalysis: BandAnalysisResult | null;
   sha256: string;
   dHash: string | null;
+  vHash?: string | null;
   dHashTop: string | null;
+  vHashTop?: string | null;
+  colorSig?: number[] | null;
+  colorSigTop?: number[] | null;
+  visualEntropy?: number;
+  visualEntropyTop?: number;
   thumbnailUrl: string | null;
   readError?: string;
 }

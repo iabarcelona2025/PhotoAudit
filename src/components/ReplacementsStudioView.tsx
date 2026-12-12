@@ -258,6 +258,11 @@ export function ReplacementsStudioView({
     return visibleList[0] ?? null;
   }, [activeMatchId, visibleList]);
 
+  const isExactFilenameMatch = activeMatch
+    ? activeMatch.problemPhoto.name.trim().toLowerCase() ===
+      activeMatch.replacementPhoto.name.trim().toLowerCase()
+    : false;
+
   const selectNextInList = (
     currentId: string,
     action: 'confirm' | 'discard' | 'replace'
@@ -697,7 +702,7 @@ export function ReplacementsStudioView({
           {activeMatch ? (
             <>
               {/* Viewer controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
                   <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                     {formatMatchMethodLabel(activeMatch.matchMethod)}
@@ -757,15 +762,39 @@ export function ReplacementsStudioView({
                 </div>
               </div>
 
-              {/* Viewport */}
+              {/* Viewport (fixed height so the decision bar below never shifts vertically) */}
               {viewMode === 'curtain' ? (
-                <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
-                  <div className="flex justify-between text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-                    <span>Izquierda: Foto con error ({activeMatch.problemPhoto.name})</span>
-                    <span className="font-mono tabular-nums">{curtainPos}%</span>
-                    <span>Derecha: Repuesto sano ({activeMatch.replacementPhoto.name})</span>
+                <div className="flex h-[548px] flex-col gap-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                  <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0">Izquierda:</span>
+                      <span
+                        className={`truncate rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          isExactFilenameMatch
+                            ? 'bg-[#16A34A] text-white dark:bg-[#15803D] dark:text-white'
+                            : 'bg-[#DC2626] text-white dark:bg-[#B91C1C] dark:text-white'
+                        }`}
+                        title={activeMatch.problemPhoto.relativePath}
+                      >
+                        {activeMatch.problemPhoto.name}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono tabular-nums">{curtainPos}%</span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0">Derecha:</span>
+                      <span
+                        className={`truncate rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          isExactFilenameMatch
+                            ? 'bg-[#16A34A] text-white dark:bg-[#15803D] dark:text-white'
+                            : 'bg-[#DC2626] text-white dark:bg-[#B91C1C] dark:text-white'
+                        }`}
+                        title={activeMatch.replacementPhoto.relativePath}
+                      >
+                        {activeMatch.replacementPhoto.name}
+                      </span>
+                    </div>
                   </div>
-                  <div className="photo-canvas-bg relative h-[380px] w-full overflow-hidden rounded-lg border border-[#282B33]">
+                  <div className="photo-canvas-bg relative min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-[#282B33]">
                     {backupUrl && (
                       <img
                         src={backupUrl}
@@ -798,7 +827,7 @@ export function ReplacementsStudioView({
                     max={100}
                     value={curtainPos}
                     onChange={(e) => setCurtainPos(Number(e.target.value))}
-                    className="w-full accent-[#2563EB]"
+                    className="w-full shrink-0 accent-[#2563EB]"
                   />
                 </div>
               ) : (
@@ -808,12 +837,14 @@ export function ReplacementsStudioView({
                     record={activeMatch.problemPhoto}
                     imageUrl={primaryUrl}
                     zoom100={zoom100}
+                    filenameExactMatch={isExactFilenameMatch}
                   />
                   <CompareCard
                     label={`Dispositivo 2 · Repuesto sano (${activeMatch.backupSourceLabel})`}
                     record={activeMatch.replacementPhoto}
                     imageUrl={backupUrl}
                     zoom100={zoom100}
+                    filenameExactMatch={isExactFilenameMatch}
                   />
                 </div>
               )}
@@ -1041,11 +1072,13 @@ function CompareCard({
   record,
   imageUrl,
   zoom100,
+  filenameExactMatch,
 }: {
   label: string;
   record: PhotoFileRecord;
   imageUrl: string | null;
   zoom100: boolean;
+  filenameExactMatch: boolean;
 }) {
   const healthCls =
     record.health === 'sana'
@@ -1055,11 +1088,20 @@ function CompareCard({
         : 'text-[#DC2626] dark:text-[#F87171]';
 
   return (
-    <div className="flex flex-col rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] dark:border-[#282B33] dark:bg-[#1A1C20]">
-      <div className="flex items-center justify-between gap-2 border-b border-[#E2E5EC] px-4 py-2.5 dark:border-[#282B33]">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]">{label}</p>
-          <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+    <div className="flex h-[548px] flex-col rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] dark:border-[#282B33] dark:bg-[#1A1C20]">
+      <div className="flex h-[60px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E5EC] px-4 py-2 dark:border-[#282B33]">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]" title={label}>
+            {label}
+          </p>
+          <p
+            className={`mt-1 block w-fit max-w-full truncate rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+              filenameExactMatch
+                ? 'bg-[#16A34A] text-white dark:bg-[#15803D] dark:text-white'
+                : 'bg-[#DC2626] text-white dark:bg-[#B91C1C] dark:text-white'
+            }`}
+            title={record.relativePath}
+          >
             {record.relativePath}
           </p>
         </div>
@@ -1069,7 +1111,7 @@ function CompareCard({
       </div>
 
       <div
-        className={`photo-canvas-bg flex h-[300px] w-full items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
+        className={`photo-canvas-bg flex h-[300px] w-full shrink-0 items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
           zoom100 ? 'overflow-auto' : 'overflow-hidden'
         }`}
       >
@@ -1088,16 +1130,16 @@ function CompareCard({
         )}
       </div>
 
-      <div className="space-y-2.5 p-3.5 text-xs">
-        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#14171F] dark:text-[#E2E6EE] tabular-nums">
-          <span>{formatResolution(record.width, record.height)}</span>
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-3.5 text-xs">
+        <div className="flex shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap font-mono text-[11px] text-[#14171F] dark:text-[#E2E6EE] tabular-nums">
+          <span className="truncate">{formatResolution(record.width, record.height)}</span>
           <span aria-hidden="true">·</span>
-          <span>{formatBytes(record.size)}</span>
+          <span className="shrink-0">{formatBytes(record.size)}</span>
           <span aria-hidden="true">·</span>
-          <span>{record.format}</span>
+          <span className="shrink-0">{record.format}</span>
         </div>
 
-        <div className="space-y-1 border-t border-[#E2E5EC] pt-2 dark:border-[#282B33]">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto border-t border-[#E2E5EC] pt-2 pr-1 dark:border-[#282B33]">
           {record.findings.map((f, idx) => (
             <div key={`${f.code}-${idx}`} className="flex items-start gap-1.5 text-[11px]">
               {f.severity === 'error' ? (

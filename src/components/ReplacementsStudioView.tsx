@@ -49,10 +49,15 @@ interface ReplacementsStudioViewProps {
   replacements: ReplacementCandidate[];
   activeMatchId: string | null;
   busyMatchId: string | null;
+  batchProgress: { current: number; total: number; currentName: string } | null;
   onSelectMatch: (id: string) => void;
   onConfirmMatch: (id: string) => void;
   onDiscardMatch: (id: string) => void;
   onReplaceOnDisk: (match: ReplacementCandidate, keepQuarantineBackup?: boolean) => Promise<void>;
+  onReplaceBatchOnDisk: (
+    matches: ReplacementCandidate[],
+    keepQuarantineBackup?: boolean
+  ) => Promise<void>;
   onMarkReplacedManually: (id: string, note: string) => void;
   onConnectWritablePrimary: () => Promise<void>;
   onGoToStep2: () => void;
@@ -164,10 +169,12 @@ export function ReplacementsStudioView({
   replacements,
   activeMatchId,
   busyMatchId,
+  batchProgress,
   onSelectMatch,
   onConfirmMatch,
   onDiscardMatch,
   onReplaceOnDisk,
+  onReplaceBatchOnDisk,
   onMarkReplacedManually,
   onConnectWritablePrimary,
   onGoToStep2,
@@ -181,6 +188,7 @@ export function ReplacementsStudioView({
   const [showReplacePanel, setShowReplacePanel] = useState(false);
   const [savingCopy, setSavingCopy] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
   const [primaryUrl, setPrimaryUrl] = useState<string | null>(null);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
 
@@ -191,6 +199,56 @@ export function ReplacementsStudioView({
         : replacements.filter((r) => r.status !== 'discarded'),
     [replacements, showDiscarded]
   );
+
+  const eligibleForBatch = useMemo(
+    () =>
+      visibleList.filter(
+        (r) => r.status !== 'replaced_on_disk' && r.status !== 'discarded'
+      ),
+    [visibleList]
+  );
+
+  // Automatically drop any replaced or discarded item from batch selection
+  useEffect(() => {
+    const eligibleSet = new Set(eligibleForBatch.map((r) => r.id));
+    setSelectedBatchIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (eligibleSet.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [eligibleForBatch]);
+
+  const selectedBatchMatches = useMemo(
+    () => eligibleForBatch.filter((r) => selectedBatchIds.has(r.id)),
+    [eligibleForBatch, selectedBatchIds]
+  );
+
+  const allEligibleSelected =
+    eligibleForBatch.length > 0 && selectedBatchMatches.length === eligibleForBatch.length;
+
+  const toggleBatchItem = (id: string) => {
+    setSelectedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllBatch = () => {
+    if (allEligibleSelected) {
+      setSelectedBatchIds(new Set());
+    } else {
+      setSelectedBatchIds(new Set(eligibleForBatch.map((r) => r.id)));
+    }
+  };
 
   const activeMatch = useMemo(() => {
     if (activeMatchId) {
@@ -400,6 +458,24 @@ export function ReplacementsStudioView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {eligibleForBatch.length > 0 && (
+            <button
+              type="button"
+              disabled={Boolean(batchProgress) || selectedBatchMatches.length === 0}
+              onClick={() => void onReplaceBatchOnDisk(selectedBatchMatches, keepQuarantineBackup)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+              title={
+                selectedBatchMatches.length === 0
+                  ? 'Marca una o varias coincidencias en la lista izquierda para sustituirlas en lote'
+                  : `Copiar y sustituir ${selectedBatchMatches.length} foto(s) de una vez`
+              }
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              {batchProgress
+                ? `Sustituyendo (${batchProgress.current}/${batchProgress.total})…`
+                : `Sustituir lote (${selectedBatchMatches.length})`}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopyPairs()}
@@ -435,11 +511,33 @@ export function ReplacementsStudioView({
         </div>
       </div>
 
+      {/* Live batch replacement progress bar */}
+      {batchProgress && (
+        <div className="space-y-1.5 rounded-xl border border-[#16A34A]/40 bg-[#16A34A]/[0.06] px-4 py-3 text-xs dark:border-[#4ADE80]/30 dark:bg-[#16A34A]/10">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+              Copiando y sustituyendo en lote ({batchProgress.current} / {batchProgress.total})
+            </span>
+            <span className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+              {batchProgress.currentName}
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5EC] dark:bg-[#262930]">
+            <div
+              className="h-full bg-[#16A34A] transition-all duration-150"
+              style={{
+                width: `${Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Main Layout: Sidebar queue + Side-by-side comparator */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left column: Match queue */}
+        {/* Left column: Match queue + Batch selection */}
         <aside className="space-y-2 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-3 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-3">
-          <div className="flex items-center justify-between px-1 pb-2 text-xs">
+          <div className="flex items-center justify-between px-1 pb-1.5 text-xs">
             <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
               Coincidencias
             </span>
@@ -454,39 +552,104 @@ export function ReplacementsStudioView({
             </label>
           </div>
 
-          <ul className="max-h-[640px] space-y-1.5 overflow-y-auto">
+          {/* Batch multi-select toolbar */}
+          {eligibleForBatch.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-2 text-[11px] dark:border-[#282B33] dark:bg-[#121316]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#14171F] dark:text-[#E2E6EE]">
+                  <input
+                    type="checkbox"
+                    checked={allEligibleSelected}
+                    disabled={Boolean(batchProgress)}
+                    onChange={toggleSelectAllBatch}
+                    className="accent-[#16A34A]"
+                  />
+                  <span>
+                    {allEligibleSelected
+                      ? 'Quitar selección'
+                      : `Seleccionar todas (${eligibleForBatch.length})`}
+                  </span>
+                </label>
+                {selectedBatchMatches.length > 0 && (
+                  <span className="font-mono text-[#16A34A] tabular-nums dark:text-[#4ADE80]">
+                    {selectedBatchMatches.length} sel.
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={selectedBatchMatches.length === 0 || Boolean(batchProgress)}
+                onClick={() => void onReplaceBatchOnDisk(selectedBatchMatches, keepQuarantineBackup)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#16A34A] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                {batchProgress
+                  ? `Procesando lote (${batchProgress.current}/${batchProgress.total})…`
+                  : `Copiar y sustituir lote (${selectedBatchMatches.length})`}
+              </button>
+            </div>
+          )}
+
+          <ul className="max-h-[600px] space-y-1.5 overflow-y-auto">
             {visibleList.map((m) => {
               const selected = activeMatch?.id === m.id;
+              const isReplaced = m.status === 'replaced_on_disk';
+              const isDiscarded = m.status === 'discarded';
+              const isCheckedForBatch = selectedBatchIds.has(m.id);
+
               return (
                 <li key={m.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectMatch(m.id)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg border p-2 text-left transition-colors ${
+                  <div
+                    className={`flex w-full items-center gap-2 rounded-lg border p-2 transition-colors ${
                       selected
                         ? 'border-[#2563EB] bg-[#2563EB]/8 dark:bg-[#2563EB]/15'
                         : 'border-transparent hover:bg-[#F6F7F9] dark:hover:bg-[#22252C]'
-                    }`}
+                    } ${isReplaced ? 'opacity-60' : ''}`}
                   >
-                    <div className="h-10 w-12 shrink-0 overflow-hidden rounded bg-[#181A1F]">
-                      {m.replacementPhoto.thumbnailUrl && (
-                        <img
-                          src={m.replacementPhoto.thumbnailUrl}
-                          alt={m.replacementPhoto.name}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover"
-                        />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 text-xs">
-                      <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
-                        {m.problemPhoto.name}
-                      </p>
-                      <p className="truncate text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                        {formatReplacementStatus(m.status)}
-                      </p>
-                    </div>
-                  </button>
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleccionar ${m.problemPhoto.name} para sustitución en lote`}
+                      checked={isReplaced ? true : isCheckedForBatch}
+                      disabled={isReplaced || isDiscarded || Boolean(batchProgress)}
+                      onChange={() => toggleBatchItem(m.id)}
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        isReplaced
+                          ? 'cursor-not-allowed accent-[#9BA1AE]'
+                          : 'cursor-pointer accent-[#16A34A]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSelectMatch(m.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <div className="h-10 w-12 shrink-0 overflow-hidden rounded bg-[#181A1F]">
+                        {m.replacementPhoto.thumbnailUrl && (
+                          <img
+                            src={m.replacementPhoto.thumbnailUrl}
+                            alt={m.replacementPhoto.name}
+                            referrerPolicy="no-referrer"
+                            className={`h-full w-full object-cover ${isReplaced ? 'grayscale' : ''}`}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 text-xs">
+                        <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
+                          {m.problemPhoto.name}
+                        </p>
+                        <p
+                          className={`truncate text-[11px] ${
+                            isReplaced
+                              ? 'font-medium text-[#5A6270] dark:text-[#8A92A0]'
+                              : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                          }`}
+                        >
+                          {isReplaced ? '✓ Sustituida en disco' : formatReplacementStatus(m.status)}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -623,10 +786,19 @@ export function ReplacementsStudioView({
               <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {activeMatch.status !== 'replaced_on_disk' && (
+                    {activeMatch.status === 'replaced_on_disk' ? (
                       <button
                         type="button"
-                        disabled={busyMatchId === activeMatch.id}
+                        disabled
+                        className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg bg-[#E2E5EC] px-4 py-2 text-xs font-semibold text-[#5A6270] dark:bg-[#262930] dark:text-[#8A92A0]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Ya sustituida en disco
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyMatchId === activeMatch.id || Boolean(batchProgress)}
                         onClick={() => {
                           if (canWriteDirect || supportsDirectoryPicker()) {
                             void onReplaceOnDisk(activeMatch, keepQuarantineBackup);
@@ -634,7 +806,7 @@ export function ReplacementsStudioView({
                             setShowReplacePanel((open) => !open);
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D] disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <ArrowRightLeft className="h-3.5 w-3.5" />
                         {busyMatchId === activeMatch.id
@@ -645,9 +817,13 @@ export function ReplacementsStudioView({
 
                     <button
                       type="button"
-                      disabled={busyMatchId === activeMatch.id}
+                      disabled={
+                        activeMatch.status === 'replaced_on_disk' ||
+                        busyMatchId === activeMatch.id ||
+                        Boolean(batchProgress)
+                      }
                       onClick={() => onConfirmMatch(activeMatch.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Confirmar como repuesto
@@ -655,9 +831,13 @@ export function ReplacementsStudioView({
 
                     <button
                       type="button"
-                      disabled={busyMatchId === activeMatch.id}
+                      disabled={
+                        activeMatch.status === 'replaced_on_disk' ||
+                        busyMatchId === activeMatch.id ||
+                        Boolean(batchProgress)
+                      }
                       onClick={() => onDiscardMatch(activeMatch.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
                     >
                       <X className="h-3.5 w-3.5" />
                       Descartar

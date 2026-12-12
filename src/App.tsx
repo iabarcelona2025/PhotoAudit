@@ -141,6 +141,11 @@ export default function App() {
   const [replacements, setReplacements] = useState<ReplacementCandidate[]>([]);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
 
   // Optional simulated backup disk ready for Step 2 when user runs Simulation
   const simBackupRef = useRef<VirtualDirectoryAdapter | null>(null);
@@ -602,6 +607,8 @@ export default function App() {
 
   const handleReplaceOnDisk = useCallback(
     async (match: ReplacementCandidate, keepQuarantineBackup = true) => {
+      if (match.status === 'replaced_on_disk') return;
+
       const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
       if (!backupAdapter) {
         showToast(
@@ -653,6 +660,98 @@ export default function App() {
         );
       } finally {
         setBusyMatchId(null);
+      }
+    },
+    [primaryAdapter, backupAdaptersByLabel, showToast]
+  );
+
+  const handleReplaceBatchOnDisk = useCallback(
+    async (matches: ReplacementCandidate[], keepQuarantineBackup = true) => {
+      const eligible = matches.filter(
+        (m) => m.status !== 'replaced_on_disk' && m.status !== 'discarded'
+      );
+      if (eligible.length === 0) return;
+
+      let targetPrimary = primaryAdapter;
+      try {
+        if (!targetPrimary || !targetPrimary.canWrite) {
+          if (!supportsDirectoryPicker()) {
+            showToast(
+              'Tu navegador actual bloquea la escritura directa en disco. Usa Chrome o Edge para sustitución en lote automática.',
+              'error'
+            );
+            return;
+          }
+          const nativeAdapter = await pickNativeDirectory('photoaudit-primary-dir');
+          setPrimaryAdapter(nativeAdapter);
+          targetPrimary = nativeAdapter;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo obtener permiso de escritura en destino.',
+          'error'
+        );
+        return;
+      }
+
+      let succeeded = 0;
+      let failed = 0;
+
+      for (let i = 0; i < eligible.length; i++) {
+        const match = eligible[i];
+        setBusyMatchId(match.id);
+        setBatchProgress({
+          current: i + 1,
+          total: eligible.length,
+          currentName: match.problemPhoto.name,
+        });
+
+        const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
+        if (!backupAdapter) {
+          failed++;
+          continue;
+        }
+
+        try {
+          const note = await executeSafeReplacementOnDisk(
+            match,
+            targetPrimary,
+            backupAdapter,
+            keepQuarantineBackup
+          );
+          succeeded++;
+          setReplacements((prev) =>
+            prev.map((m) =>
+              m.id === match.id
+                ? { ...m, status: 'replaced_on_disk', actionNote: note }
+                : m
+            )
+          );
+        } catch {
+          failed++;
+        }
+      }
+
+      setBusyMatchId(null);
+      setBatchProgress(null);
+
+      if (succeeded > 0 && failed === 0) {
+        showToast(
+          keepQuarantineBackup
+            ? `Lote completado: ${succeeded} fotos copiadas y sustituidas (respaldo en _cuarentena/).`
+            : `Lote completado: ${succeeded} fotos copiadas y sustituidas en disco.`
+        );
+      } else if (succeeded > 0 && failed > 0) {
+        showToast(
+          `Lote finalizado: ${succeeded} sustituidas · ${failed} con error.`,
+          'error'
+        );
+      } else {
+        showToast(
+          `No se pudo sustituir ninguna foto del lote (${failed} errores).`,
+          'error'
+        );
       }
     },
     [primaryAdapter, backupAdaptersByLabel, showToast]
@@ -834,10 +933,12 @@ export default function App() {
             replacements={replacements}
             activeMatchId={activeMatchId}
             busyMatchId={busyMatchId}
+            batchProgress={batchProgress}
             onSelectMatch={(id) => setActiveMatchId(id)}
             onConfirmMatch={handleConfirmMatch}
             onDiscardMatch={handleDiscardMatch}
             onReplaceOnDisk={handleReplaceOnDisk}
+            onReplaceBatchOnDisk={handleReplaceBatchOnDisk}
             onMarkReplacedManually={handleMarkReplacedManually}
             onConnectWritablePrimary={handleConnectWritablePrimary}
             onGoToStep2={() => setActiveView('buscar')}

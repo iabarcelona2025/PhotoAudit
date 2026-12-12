@@ -279,6 +279,21 @@ export function Step1AnalyzerView({
     }
   };
 
+  const handleClickRescan = () => {
+    if (canRescan) {
+      onRescan();
+      return;
+    }
+    onToast(
+      `Vuelve a seleccionar "${sourceLabel ?? 'la carpeta'}" para reanalizar sus archivos actuales.`
+    );
+    if (nativeSupported) {
+      onSelectNativeFolder();
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
   const selectedDriveLetter = extractDriveLetter(rootPath);
   const DRIVE_LETTERS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Z'];
 
@@ -328,21 +343,51 @@ export function Step1AnalyzerView({
           </div>
 
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap lg:flex-col lg:items-stretch shrink-0">
-            <button
-              type="button"
-              disabled={isScanning}
-              onClick={() => {
-                if (nativeSupported) {
-                  onSelectNativeFolder();
-                } else {
-                  fileInputRef.current?.click();
-                }
-              }}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
-            >
-              <FolderOpen className="h-4 w-4" />
-              {sourceLabel ? 'Analizar otra carpeta' : 'Elegir carpeta del dispositivo'}
-            </button>
+            {sourceLabel ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={handleClickRescan}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin' : ''}`} />
+                  {isScanning ? 'Reanalizando carpeta…' : 'Reanalizar esta carpeta'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={() => {
+                    if (nativeSupported) {
+                      onSelectNativeFolder();
+                    } else {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/8 disabled:opacity-50 dark:border-[#3B82F6]/40 dark:bg-[#1A1C20] dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/15"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  Analizar otra carpeta
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={() => {
+                  if (nativeSupported) {
+                    onSelectNativeFolder();
+                  } else {
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Elegir carpeta del dispositivo
+              </button>
+            )}
 
             <div className="flex items-center gap-2">
               {nativeSupported && (
@@ -390,7 +435,16 @@ export function Step1AnalyzerView({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={handleClickRescan}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-40"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                  Reanalizar carpeta
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyFullFolderPath()}

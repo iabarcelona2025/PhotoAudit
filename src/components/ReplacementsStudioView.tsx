@@ -53,7 +53,7 @@ interface ReplacementsStudioViewProps {
   onSelectMatch: (id: string) => void;
   onConfirmMatch: (id: string) => void;
   onDiscardMatch: (id: string) => void;
-  onReplaceOnDisk: (match: ReplacementCandidate, keepQuarantineBackup?: boolean) => Promise<void>;
+  onReplaceOnDisk: (match: ReplacementCandidate, keepQuarantineBackup?: boolean) => Promise<boolean>;
   onReplaceBatchOnDisk: (
     matches: ReplacementCandidate[],
     keepQuarantineBackup?: boolean
@@ -258,6 +258,41 @@ export function ReplacementsStudioView({
     return visibleList[0] ?? null;
   }, [activeMatchId, visibleList]);
 
+  const selectNextInList = (
+    currentId: string,
+    action: 'confirm' | 'discard' | 'replace'
+  ) => {
+    const idx = visibleList.findIndex((m) => m.id === currentId);
+    if (idx < 0) return;
+
+    // 1. Prefer the next item after the current one in the visible queue
+    const afterCurrent = visibleList.slice(idx + 1).filter((m) => m.id !== currentId);
+    if (afterCurrent.length > 0) {
+      const nextUnprocessed = afterCurrent.find(
+        (m) => m.status === 'pending' || (action !== 'confirm' && m.status === 'confirmed')
+      );
+      onSelectMatch((nextUnprocessed ?? afterCurrent[0]).id);
+      return;
+    }
+
+    // 2. If at the end of the list, wrap to the first earlier pending item if any exists
+    const earlierPending = visibleList
+      .slice(0, idx)
+      .find((m) => m.id !== currentId && m.status === 'pending');
+    if (earlierPending) {
+      onSelectMatch(earlierPending.id);
+      return;
+    }
+
+    // 3. When discarding the last visible item while discarded items are hidden, select the previous remaining item
+    if (action === 'discard' && !showDiscarded) {
+      const remaining = visibleList.filter((m) => m.id !== currentId);
+      if (remaining.length > 0) {
+        onSelectMatch(remaining[Math.min(idx, remaining.length - 1)].id);
+      }
+    }
+  };
+
   const exportableMatches = useMemo(() => {
     const confirmed = replacements.filter(
       (r) => r.status === 'confirmed' || r.status === 'replaced_on_disk'
@@ -375,6 +410,7 @@ export function ReplacementsStudioView({
             match.id,
             `Copia buena guardada como ${targetFilename}`
           );
+          selectNextInList(match.id, 'replace');
           return;
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -799,9 +835,13 @@ export function ReplacementsStudioView({
                       <button
                         type="button"
                         disabled={busyMatchId === activeMatch.id || Boolean(batchProgress)}
-                        onClick={() => {
+                        onClick={async () => {
                           if (canWriteDirect || supportsDirectoryPicker()) {
-                            void onReplaceOnDisk(activeMatch, keepQuarantineBackup);
+                            const ok = await onReplaceOnDisk(activeMatch, keepQuarantineBackup);
+                            if (ok) {
+                              setShowReplacePanel(false);
+                              selectNextInList(activeMatch.id, 'replace');
+                            }
                           } else {
                             setShowReplacePanel((open) => !open);
                           }
@@ -822,7 +862,10 @@ export function ReplacementsStudioView({
                         busyMatchId === activeMatch.id ||
                         Boolean(batchProgress)
                       }
-                      onClick={() => onConfirmMatch(activeMatch.id)}
+                      onClick={() => {
+                        onConfirmMatch(activeMatch.id);
+                        selectNextInList(activeMatch.id, 'confirm');
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -836,7 +879,10 @@ export function ReplacementsStudioView({
                         busyMatchId === activeMatch.id ||
                         Boolean(batchProgress)
                       }
-                      onClick={() => onDiscardMatch(activeMatch.id)}
+                      onClick={() => {
+                        onDiscardMatch(activeMatch.id);
+                        selectNextInList(activeMatch.id, 'discard');
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -953,6 +999,7 @@ export function ReplacementsStudioView({
                               `Sustituida manualmente por ${activeMatch.replacementPhoto.name}`
                             );
                             setShowReplacePanel(false);
+                            selectNextInList(activeMatch.id, 'replace');
                           }}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
                         >

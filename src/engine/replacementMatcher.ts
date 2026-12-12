@@ -19,6 +19,18 @@ export function hammingDistanceHex64(a: string | null, b: string | null): number
   return dist;
 }
 
+export function extractNormalizedExtension(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  if (dot <= 0 || dot === filename.length - 1) return '';
+  return filename.slice(dot + 1).toLowerCase().trim();
+}
+
+export function hasSameExtension(nameA: string, nameB: string): boolean {
+  const extA = extractNormalizedExtension(nameA);
+  const extB = extractNormalizedExtension(nameB);
+  return extA.length > 0 && extA === extB;
+}
+
 export function normalizeBaseName(filename: string): string {
   const dot = filename.lastIndexOf('.');
   const stem = dot > 0 ? filename.slice(0, dot) : filename;
@@ -55,6 +67,11 @@ export function findMatchesForBackupCandidate(
   const candidateMaxEdge = Math.max(candidate.width, candidate.height);
 
   for (const problem of problemPhotos) {
+    // Never treat files with different extensions (e.g. .CR2 vs .JPG or .PNG vs .JPG) as replaceable
+    if (!hasSameExtension(candidate.name, problem.name)) {
+      continue;
+    }
+
     // Reject tiny downgraded thumbnails when both dimensions are known
     const problemMaxEdge = Math.max(problem.width, problem.height);
     if (
@@ -157,6 +174,14 @@ export async function executeSafeReplacementOnDisk(
   if (!primaryAdapter.canWrite) {
     throw new Error(
       'La carpeta principal no tiene permiso de escritura. Concede acceso a la carpeta destino para sustituir automáticamente.'
+    );
+  }
+
+  if (!hasSameExtension(match.problemPhoto.name, match.replacementPhoto.name)) {
+    const badExt = extractNormalizedExtension(match.problemPhoto.name) || 'sin extensión';
+    const goodExt = extractNormalizedExtension(match.replacementPhoto.name) || 'sin extensión';
+    throw new Error(
+      `Sustitución bloqueada: no se puede sustituir "${match.problemPhoto.name}" (.${badExt}) por un archivo con extensión diferente (.${goodExt}).`
     );
   }
 

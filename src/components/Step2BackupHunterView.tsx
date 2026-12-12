@@ -470,7 +470,7 @@ export function Step2BackupHunterView({
                   className="mt-0.5 accent-[#2563EB]"
                 />
                 <span className="font-medium leading-snug">
-                  Coincidir también por nombre de fichero (útil si el archivo roto no abre)
+                  Coincidir también por nombre de fichero y misma extensión (útil si el archivo roto no abre)
                 </span>
               </label>
 

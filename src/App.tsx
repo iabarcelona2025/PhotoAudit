@@ -703,8 +703,8 @@ export default function App() {
   );
 
   const handleReplaceOnDisk = useCallback(
-    async (match: ReplacementCandidate, keepQuarantineBackup = true) => {
-      if (match.status === 'replaced_on_disk') return;
+    async (match: ReplacementCandidate, keepQuarantineBackup = true): Promise<boolean> => {
+      if (match.status === 'replaced_on_disk') return false;
 
       const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
       if (!backupAdapter) {
@@ -712,7 +712,7 @@ export default function App() {
           `No está conectado el disco origen "${match.backupSourceLabel}". Vuelve a seleccionarlo en el Paso 2.`,
           'error'
         );
-        return;
+        return false;
       }
 
       setBusyMatchId(match.id);
@@ -724,7 +724,7 @@ export default function App() {
               'Tu navegador actual bloquea la escritura directa en disco. Usa Chrome o Edge para sustitución automática en 1 clic.',
               'error'
             );
-            return;
+            return false;
           }
           const nativeAdapter = await pickNativeDirectory('photoaudit-primary-dir');
           setPrimaryAdapter(nativeAdapter);
@@ -749,12 +749,14 @@ export default function App() {
             ? `Sustituida automáticamente "${match.problemPhoto.name}" (respaldo en _cuarentena/).`
             : `Sustituida automáticamente "${match.problemPhoto.name}" en su carpeta.`
         );
+        return true;
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (err instanceof DOMException && err.name === 'AbortError') return false;
         showToast(
           err instanceof Error ? err.message : 'Error al sustituir el archivo en disco.',
           'error'
         );
+        return false;
       } finally {
         setBusyMatchId(null);
       }

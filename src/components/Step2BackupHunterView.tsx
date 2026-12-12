@@ -8,6 +8,7 @@ import {
   FlaskConical,
   FolderOpen,
   HardDrive,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface Step2BackupHunterViewProps {
   problemPhotos: PhotoFileRecord[];
   replacements: ReplacementCandidate[];
   scannedBackupLabels: string[];
+  rescanableBackupLabels: string[];
   backupRootPaths: Record<string, string>;
   onChangeBackupRootPath: (label: string, path: string) => void;
   config: ScanConfig;
@@ -48,6 +50,7 @@ interface Step2BackupHunterViewProps {
   onUpdateConfig: (patch: Partial<ScanConfig>) => void;
   onSelectUniversalBackup: (files: FileList) => void;
   onSelectNativeBackup: () => void;
+  onRescanBackup: (label?: string) => void;
   onRunSimulationBackup: () => void;
   onClearBackupSearch: () => void;
   onCancelScan: () => void;
@@ -62,6 +65,7 @@ export function Step2BackupHunterView({
   problemPhotos,
   replacements,
   scannedBackupLabels,
+  rescanableBackupLabels,
   backupRootPaths,
   onChangeBackupRootPath,
   config,
@@ -74,6 +78,7 @@ export function Step2BackupHunterView({
   onUpdateConfig,
   onSelectUniversalBackup,
   onSelectNativeBackup,
+  onRescanBackup,
   onRunSimulationBackup,
   onClearBackupSearch,
   onCancelScan,
@@ -193,6 +198,18 @@ export function Step2BackupHunterView({
                 : 'Elegir segundo disco / carpeta'}
             </button>
 
+            {rescanableBackupLabels.length > 0 && (
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={() => onRescanBackup()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#2563EB]/45 bg-[#2563EB]/10 px-4 py-2 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/15 disabled:opacity-50 dark:border-[#60A5FA]/45 dark:bg-[#2563EB]/15 dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Reanalizar carpeta de repuesto
+              </button>
+            )}
+
             <div className="flex items-center gap-2">
               {nativeSupported && (
                 <button
@@ -224,6 +241,7 @@ export function Step2BackupHunterView({
         {/* Prominent Selected Secondary Folder(s) Path Bar */}
         {scannedBackupLabels.length > 0 && (() => {
           const latestBackup = scannedBackupLabels[scannedBackupLabels.length - 1];
+          const canRescanLatest = rescanableBackupLabels.includes(latestBackup);
           return (
             <div className="mt-5 space-y-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3.5 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -243,13 +261,25 @@ export function Step2BackupHunterView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
                     Principal:{' '}
                     <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
                       {primaryDisplayPath ?? `/${primaryLabel}/`}
                     </span>
                   </span>
+                  {canRescanLatest && (
+                    <button
+                      type="button"
+                      disabled={isScanning}
+                      onClick={() => onRescanBackup(latestBackup)}
+                      title={`Volver a analizar "${latestBackup}" con la configuración actual`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/10 disabled:opacity-40 dark:border-[#60A5FA]/40 dark:bg-[#1A1C20] dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/20"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Reanalizar
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isScanning}
@@ -261,6 +291,26 @@ export function Step2BackupHunterView({
                   </button>
                 </div>
               </div>
+
+              {rescanableBackupLabels.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#2563EB]/15 pt-2.5 text-[11px] dark:border-[#3B82F6]/20">
+                  <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                    Reanalizar un disco conectado:
+                  </span>
+                  {rescanableBackupLabels.map((lbl) => (
+                    <button
+                      key={lbl}
+                      type="button"
+                      disabled={isScanning}
+                      onClick={() => onRescanBackup(lbl)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-[11px] font-medium text-[#14171F] hover:border-[#2563EB]/50 hover:text-[#2563EB] disabled:opacity-40 dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#E2E6EE] dark:hover:border-[#60A5FA]/50 dark:hover:text-[#60A5FA]"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {(() => {
                 const currentBackupRoot = backupRootPaths[latestBackup] ?? '';

@@ -107,6 +107,18 @@ function saveProblemCatalog(
   }
 }
 
+async function readFileBufferWithRetry(
+  adapter: DirectoryAdapter,
+  relativePath: string
+): Promise<ArrayBuffer> {
+  try {
+    return await adapter.readFileBuffer(relativePath);
+  } catch {
+    await new Promise((r) => setTimeout(r, 45));
+    return adapter.readFileBuffer(relativePath);
+  }
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -160,6 +172,8 @@ export default function App() {
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const abortStep1Ref = useRef<AbortController | null>(null);
   const abortStep2Ref = useRef<AbortController | null>(null);
+  const primaryRootPathRef = useRef(primaryRootPath);
+  primaryRootPathRef.current = primaryRootPath;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -210,13 +224,13 @@ export default function App() {
       abortStep1Ref.current = controller;
       const signal = controller.signal;
 
+      const isSamePrimaryLabel = primaryLabel === adapter.label;
+      const effectiveRootPath = isSamePrimaryLabel ? primaryRootPathRef.current : '';
       setPrimaryAdapter(adapter);
-      setPrimaryLabel((prevLabel) => {
-        if (prevLabel !== adapter.label) {
-          setPrimaryRootPath('');
-        }
-        return adapter.label;
-      });
+      setPrimaryLabel(adapter.label);
+      if (!isSamePrimaryLabel) {
+        setPrimaryRootPath('');
+      }
       setStep1Error(null);
       setReplacements([]);
       setScannedBackupLabels([]);
@@ -270,7 +284,7 @@ export default function App() {
           });
 
           try {
-            const buf = await adapter.readFileBuffer(entry.relativePath);
+            const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
             const rec = await analyzePhotoFile(entry, 'PRIMARY', adapter.label, buf, activeConfig);
             results.push(rec);
             if (rec.health === 'sana') healthy++;
@@ -325,7 +339,7 @@ export default function App() {
 
         setPrimaryPhotos(results);
         const problems = results.filter((p) => p.health !== 'sana');
-        saveProblemCatalog(adapter.label, problems);
+        saveProblemCatalog(adapter.label, problems, effectiveRootPath);
 
         setStep1Progress({
           phase: 'done',
@@ -358,7 +372,7 @@ export default function App() {
         setStep1Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
       }
     },
-    [showToast]
+    [primaryLabel, showToast]
   );
 
   // Step 2: Scan a secondary disk/folder and emit REAL-TIME alerts for healthy replacements
@@ -484,7 +498,7 @@ export default function App() {
           });
 
           try {
-            const buf = await adapter.readFileBuffer(entry.relativePath);
+            const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
             const rec = await analyzePhotoFile(entry, 'BACKUP', adapter.label, buf, activeConfig);
 
             if (rec.health === 'sana') {
@@ -639,6 +653,21 @@ export default function App() {
     if (!primaryAdapter) return;
     void runPrimaryScan(primaryAdapter, config);
   }, [primaryAdapter, config, runPrimaryScan]);
+
+  const handleRescanBackup = useCallback(
+    (targetLabel?: string) => {
+      const label = targetLabel ?? scannedBackupLabels[scannedBackupLabels.length - 1];
+      if (!label) return;
+      const adapter = backupAdaptersByLabel[label];
+      if (!adapter) return;
+      // Clear previous non-replaced matches from this backup folder so fresh scan reflects current disk/settings
+      setReplacements((prev) =>
+        prev.filter((m) => m.backupSourceLabel !== label || m.status === 'replaced_on_disk')
+      );
+      void runBackupScan(adapter, config, false);
+    },
+    [scannedBackupLabels, backupAdaptersByLabel, config, runBackupScan]
+  );
 
   const handleResetConfig = useCallback(() => {
     setConfig(DEFAULT_CONFIG);
@@ -971,6 +1000,9 @@ export default function App() {
             problemPhotos={problemPhotos}
             replacements={replacements}
             scannedBackupLabels={scannedBackupLabels}
+            rescanableBackupLabels={scannedBackupLabels.filter((lbl) =>
+              Boolean(backupAdaptersByLabel[lbl])
+            )}
             backupRootPaths={backupRootPaths}
             onChangeBackupRootPath={(label, path) =>
               setBackupRootPaths((prev) => ({ ...prev, [label]: path }))
@@ -997,6 +1029,7 @@ export default function App() {
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
             onSelectUniversalBackup={handleSelectUniversalBackup}
             onSelectNativeBackup={() => void handleSelectNativeBackup()}
+            onRescanBackup={handleRescanBackup}
             onRunSimulationBackup={handleRunSimulationBackup}
             onClearBackupSearch={handleClearBackupSearch}
             onCancelScan={() => abortStep2Ref.current?.abort()}

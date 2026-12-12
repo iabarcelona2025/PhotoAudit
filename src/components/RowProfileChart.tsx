@@ -33,7 +33,7 @@ export function RowProfileChart({ primary, secondary }: RowProfileChartProps) {
           Perfil horizontal de detalle (0 % arriba → 100 % abajo)
         </span>
         <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-          Varianza ≈ 0 indica franja plana o gris
+          Varianza ≈ 0 en tono gris indica franja gris (ignora negro)
         </span>
       </div>
 
@@ -42,7 +42,7 @@ export function RowProfileChart({ primary, secondary }: RowProfileChartProps) {
           viewBox={`0 0 ${w} ${h}`}
           className="h-24 w-full"
           role="img"
-          aria-label="Gráfico de varianza horizontal por filas para detectar franjas planas o grises"
+          aria-label="Gráfico de varianza horizontal por filas para detectar franjas grises"
         >
           {pProfile.map((pt, idx) => {
             if (!pt.isFlatBand) return null;
@@ -104,7 +104,7 @@ export function RowProfileChart({ primary, secondary }: RowProfileChartProps) {
           )}
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-3 bg-[#DC2626]/30" />
-            Franja plana/gris detectada
+            Franja gris detectada
           </span>
         </div>
       </div>

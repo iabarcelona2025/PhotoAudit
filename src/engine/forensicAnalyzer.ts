@@ -1627,8 +1627,11 @@ function analyzeHorizontalBands(
     rowStd[y] = std;
     rowChroma[y] = avgChroma;
 
-    const isGrayOrFlat = (std < 3.5 && avgChroma < 10) || std < 1.3;
-    rowFlat[y] = isGrayOrFlat ? 1 : 0;
+    // Detect only uniform neutral GRAY bands (typical of JPEG/decoder corruption),
+    // explicitly excluding black/near-black zones (< 45), blown-out white (> 232),
+    // and saturated colored bands (avgChroma >= 12).
+    const isGrayRow = std < 3.5 && avgChroma < 12 && mean >= 45 && mean <= 232;
+    rowFlat[y] = isGrayRow ? 1 : 0;
   }
 
   const solidStripFlag = new Uint8Array(h);
@@ -1987,15 +1990,15 @@ export async function analyzePhotoFile(
             code: 'FLAT_GRAY_BAND',
             severity: 'warning',
             category: 'visual',
-            label: `Franja horizontal plana/gris (${bandAnalysis.largestContiguousPercent}%)`,
-            detail: `Detectada banda uniforme entre el ${bandAnalysis.bandStartPercent}% y el ${bandAnalysis.bandEndPercent}% de la altura.`,
+            label: `Franja horizontal gris (${bandAnalysis.largestContiguousPercent}%)`,
+            detail: `Detectada banda gris uniforme entre el ${bandAnalysis.bandStartPercent}% y el ${bandAnalysis.bandEndPercent}% de la altura (se excluyen zonas negras).`,
           });
         } else {
           findings.push({
             code: 'DECODE_OK',
             severity: 'ok',
             category: 'visual',
-            label: 'Decodificación visual sin franjas anómalas',
+            label: 'Decodificación visual sin franjas grises',
             detail: `${width} × ${height} px renderizados correctamente.`,
           });
         }

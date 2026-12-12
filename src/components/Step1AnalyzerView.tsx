@@ -397,14 +397,14 @@ export function Step1AnalyzerView({
         {/* Tunable Forensic Parameters & Logical Scales */}
         <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
           <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-            {/* 1. Gray / Flat Band Tolerance */}
+            {/* 1. Gray Band Tolerance (excludes black) */}
             <div className="space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="step1-band-slider"
                   className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
                 >
-                  Tolerancia franja gris / plana
+                  Tolerancia franja gris
                 </label>
                 <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
                   ≥ {config.flatBandMinPercent} %
@@ -426,6 +426,9 @@ export function Step1AnalyzerView({
                 <span>25 %</span>
                 <span>45 % Grave</span>
               </div>
+              <p className="text-[11px] leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
+                Detecta solo bandas grises neutras; ignora zonas o franjas negras.
+              </p>
             </div>
 
             {/* 2. Possible Thumbnail / Low-Res Alert */}

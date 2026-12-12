@@ -1,49 +1,42 @@
-import { Download, Play } from 'lucide-react';
+import { Download, FlaskConical } from 'lucide-react';
 
-export type ActiveTab = 'carpetas' | 'analizador' | 'decisiones' | 'tabla' | 'registro';
+export type ActiveView = 'analizar' | 'buscar' | 'repuestos';
 
 interface TopBarProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
-  analyzerIssuesCount: number;
-  pendingCount: number;
-  totalGroups: number;
-  logCount: number;
-  canStartScan: boolean;
-  isScanning: boolean;
-  onStartScan: () => void;
-  onExportCsv: () => void;
+  activeView: ActiveView;
+  onSelectView: (view: ActiveView) => void;
+  problemCount: number;
+  replacementsCount: number;
+  pendingReplacementsCount: number;
+  onDownloadProblemList: () => void;
+  onLoadSimulation: () => void;
+  isBusy: boolean;
 }
 
 export function TopBar({
-  activeTab,
-  onSelectTab,
-  analyzerIssuesCount,
-  pendingCount,
-  totalGroups,
-  logCount,
-  canStartScan,
-  isScanning,
-  onStartScan,
-  onExportCsv,
+  activeView,
+  onSelectView,
+  problemCount,
+  replacementsCount,
+  pendingReplacementsCount,
+  onDownloadProblemList,
+  onLoadSimulation,
+  isBusy,
 }: TopBarProps) {
-  const navItems: Array<{ id: ActiveTab; label: string }> = [
-    { id: 'carpetas', label: 'Carpetas' },
+  const navItems: Array<{ id: ActiveView; label: string }> = [
     {
-      id: 'analizador',
-      label: analyzerIssuesCount > 0 ? `Analizador (${analyzerIssuesCount})` : 'Analizador',
+      id: 'analizar',
+      label: problemCount > 0 ? `1. Analizar carpeta (${problemCount})` : '1. Analizar carpeta',
     },
+    { id: 'buscar', label: '2. Buscar repuestos' },
     {
-      id: 'decisiones',
-      label: pendingCount > 0 ? `Decisiones (${pendingCount})` : 'Decisiones',
-    },
-    {
-      id: 'tabla',
-      label: totalGroups > 0 ? `Tabla (${totalGroups})` : 'Tabla',
-    },
-    {
-      id: 'registro',
-      label: logCount > 0 ? `Registro (${logCount})` : 'Registro',
+      id: 'repuestos',
+      label:
+        pendingReplacementsCount > 0
+          ? `Repuestos encontrados (${pendingReplacementsCount})`
+          : replacementsCount > 0
+            ? `Repuestos encontrados (${replacementsCount})`
+            : 'Repuestos encontrados',
     },
   ];
 
@@ -53,24 +46,24 @@ export function TopBar({
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('carpetas')}
+          onClick={() => onSelectView('analizar')}
           className="font-display text-base font-bold tracking-tight text-[#14171F] whitespace-nowrap shrink-0 transition-colors hover:text-[#2563EB] dark:text-[#F1F3F5] dark:hover:text-[#60A5FA]"
         >
-          Comparador LAB vs MI
+          PhotoAudit
         </button>
 
-        {/* Zone 2: 4 concise single-line navigation links */}
+        {/* Zone 2: Clean single-line navigation links */}
         <nav
-          aria-label="Navegación principal"
+          aria-label="Pasos de auditoría"
           className="flex items-center gap-5 sm:gap-7 overflow-x-auto"
         >
           {navItems.map((item) => {
-            const active = activeTab === item.id;
+            const active = activeView === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onSelectTab(item.id)}
+                onClick={() => onSelectView(item.id)}
                 className={`relative py-4 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'text-[#14171F] dark:text-[#F1F3F5]'
@@ -89,26 +82,26 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Single primary action */}
+        {/* Zone 3: Single primary CTA */}
         <div className="shrink-0">
-          {totalGroups > 0 && activeTab !== 'carpetas' ? (
+          {problemCount > 0 ? (
             <button
               type="button"
-              onClick={onExportCsv}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              onClick={onDownloadProblemList}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1D4ED8]"
             >
               <Download className="h-3.5 w-3.5" />
-              Exportar CSV
+              Descargar lista .txt
             </button>
           ) : (
             <button
               type="button"
-              disabled={!canStartScan || isScanning}
-              onClick={onStartScan}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              disabled={isBusy}
+              onClick={onLoadSimulation}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1D4ED8] disabled:opacity-45"
             >
-              <Play className="h-3.5 w-3.5" />
-              {isScanning ? 'Analizando…' : 'Iniciar análisis'}
+              <FlaskConical className="h-3.5 w-3.5" />
+              Simulación de prueba
             </button>
           )}
         </div>

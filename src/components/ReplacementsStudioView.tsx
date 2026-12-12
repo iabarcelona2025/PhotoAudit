@@ -1,0 +1,609 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Columns2,
+  Copy,
+  Download,
+  FileWarning,
+  HardDriveDownload,
+  Maximize2,
+  Minimize2,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Terminal,
+  X,
+} from 'lucide-react';
+import {
+  buildReplacementsCsv,
+  buildReplacementsListText,
+  buildSafeReplacementShellScript,
+  triggerTextDownload,
+} from '../engine/csvExport';
+import { extractLargestEmbeddedJpeg } from '../engine/forensicAnalyzer';
+import {
+  formatBytes,
+  formatHealthLabel,
+  formatMatchMethodLabel,
+  formatReplacementStatus,
+  formatResolution,
+} from '../engine/format';
+import {
+  DirectoryAdapter,
+  PhotoFileRecord,
+  QUARANTINE_DIR,
+  ReplacementCandidate,
+} from '../engine/types';
+import { RowProfileChart } from './RowProfileChart';
+
+interface ReplacementsStudioViewProps {
+  primaryLabel: string | null;
+  primaryAdapter: DirectoryAdapter | null;
+  backupAdaptersByLabel: Record<string, DirectoryAdapter>;
+  replacements: ReplacementCandidate[];
+  activeMatchId: string | null;
+  busyMatchId: string | null;
+  onSelectMatch: (id: string) => void;
+  onConfirmMatch: (id: string) => void;
+  onDiscardMatch: (id: string) => void;
+  onReplaceOnDisk: (match: ReplacementCandidate) => Promise<void>;
+  onGoToStep2: () => void;
+  onToast: (msg: string) => void;
+}
+
+async function loadFullPreviewUrl(
+  adapter: DirectoryAdapter | undefined | null,
+  record: PhotoFileRecord
+): Promise<string | null> {
+  if (!adapter) return record.thumbnailUrl;
+  try {
+    if (record.format === 'RAW-TIFF' || record.format === 'RAW-MP4') {
+      const buf = await adapter.readFileBuffer(record.relativePath);
+      const embedded = extractLargestEmbeddedJpeg(new Uint8Array(buf));
+      if (embedded) {
+        return URL.createObjectURL(new Blob([embedded], { type: 'image/jpeg' }));
+      }
+      return record.thumbnailUrl;
+    }
+    const blob = await adapter.readFileBlob(record.relativePath);
+    return URL.createObjectURL(blob);
+  } catch {
+    return record.thumbnailUrl;
+  }
+}
+
+export function ReplacementsStudioView({
+  primaryLabel,
+  primaryAdapter,
+  backupAdaptersByLabel,
+  replacements,
+  activeMatchId,
+  busyMatchId,
+  onSelectMatch,
+  onConfirmMatch,
+  onDiscardMatch,
+  onReplaceOnDisk,
+  onGoToStep2,
+  onToast,
+}: ReplacementsStudioViewProps) {
+  const [viewMode, setViewMode] = useState<'side_by_side' | 'curtain'>('side_by_side');
+  const [zoom100, setZoom100] = useState(false);
+  const [curtainPos, setCurtainPos] = useState(50);
+  const [showDiscarded, setShowDiscarded] = useState(false);
+  const [primaryUrl, setPrimaryUrl] = useState<string | null>(null);
+  const [backupUrl, setBackupUrl] = useState<string | null>(null);
+
+  const visibleList = useMemo(
+    () =>
+      showDiscarded
+        ? replacements
+        : replacements.filter((r) => r.status !== 'discarded'),
+    [replacements, showDiscarded]
+  );
+
+  const activeMatch = useMemo(() => {
+    if (activeMatchId) {
+      const exact = visibleList.find((r) => r.id === activeMatchId);
+      if (exact) return exact;
+    }
+    return visibleList[0] ?? null;
+  }, [activeMatchId, visibleList]);
+
+  const exportableMatches = useMemo(() => {
+    const confirmed = replacements.filter(
+      (r) => r.status === 'confirmed' || r.status === 'replaced_on_disk'
+    );
+    return confirmed.length > 0
+      ? confirmed
+      : replacements.filter((r) => r.status !== 'discarded');
+  }, [replacements]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const toRevoke: string[] = [];
+
+    async function load() {
+      if (!activeMatch) {
+        setPrimaryUrl(null);
+        setBackupUrl(null);
+        return;
+      }
+      setPrimaryUrl(activeMatch.problemPhoto.thumbnailUrl);
+      setBackupUrl(activeMatch.replacementPhoto.thumbnailUrl);
+
+      const backupAdapter = backupAdaptersByLabel[activeMatch.backupSourceLabel];
+      const [pUrl, bUrl] = await Promise.all([
+        loadFullPreviewUrl(primaryAdapter, activeMatch.problemPhoto),
+        loadFullPreviewUrl(backupAdapter, activeMatch.replacementPhoto),
+      ]);
+
+      if (cancelled) {
+        if (pUrl?.startsWith('blob:')) URL.revokeObjectURL(pUrl);
+        if (bUrl?.startsWith('blob:')) URL.revokeObjectURL(bUrl);
+        return;
+      }
+      if (pUrl?.startsWith('blob:')) toRevoke.push(pUrl);
+      if (bUrl?.startsWith('blob:')) toRevoke.push(bUrl);
+
+      setPrimaryUrl(pUrl ?? activeMatch.problemPhoto.thumbnailUrl);
+      setBackupUrl(bUrl ?? activeMatch.replacementPhoto.thumbnailUrl);
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+      for (const u of toRevoke) URL.revokeObjectURL(u);
+    };
+  }, [activeMatch?.id, primaryAdapter, backupAdaptersByLabel]);
+
+  const handleCopyPairs = async () => {
+    if (exportableMatches.length === 0) return;
+    const text = buildReplacementsListText(exportableMatches);
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`Lista de ${exportableMatches.length} repuestos copiada.`);
+    } catch {
+      onToast('No se pudo copiar al portapapeles.');
+    }
+  };
+
+  const handleDownloadTxt = () => {
+    if (exportableMatches.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerTextDownload(
+      buildReplacementsListText(exportableMatches) + '\n',
+      `repuestos_encontrados_${stamp}.txt`
+    );
+    onToast('Lista de repuestos (.txt) descargada.');
+  };
+
+  const handleDownloadCsv = () => {
+    if (exportableMatches.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerTextDownload(
+      buildReplacementsCsv(exportableMatches),
+      `repuestos_encontrados_${stamp}.csv`,
+      'text/csv;charset=utf-8;'
+    );
+    onToast('Informe de repuestos (.csv) descargado.');
+  };
+
+  const handleDownloadShellScript = () => {
+    if (exportableMatches.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    const script = buildSafeReplacementShellScript(
+      exportableMatches,
+      primaryLabel ?? 'Disco_Principal',
+      exportableMatches[0]?.backupSourceLabel ?? 'Disco_Respaldo'
+    );
+    triggerTextDownload(script + '\n', `sustituir_con_cuarentena_${stamp}.sh`);
+    onToast('Script seguro .sh descargado (mueve originales a _cuarentena/ antes de copiar).');
+  };
+
+  if (replacements.length === 0) {
+    return (
+      <div className="mx-auto max-w-[820px] px-4 py-14 text-center sm:px-6">
+        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
+          <ShieldCheck className="mx-auto h-9 w-9 text-[#5A6270] dark:text-[#9BA1AE]" />
+          <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+            Todavía no se han encontrado repuestos
+          </h2>
+          <p className="text-sm text-[#5A6270] dark:text-[#9BA1AE]">
+            Conecta un segundo disco o carpeta de respaldo en el Paso 2 para localizar copias sanas
+            que puedan sustituir a las fotos dañadas.
+          </p>
+          <button
+            type="button"
+            onClick={onGoToStep2}
+            className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+          >
+            Ir al Paso 2 · Buscar repuestos
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const canWriteDirect = Boolean(
+    activeMatch &&
+      primaryAdapter?.canWrite &&
+      backupAdaptersByLabel[activeMatch.backupSourceLabel]
+  );
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+      {/* Top export & controls bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E5EC] pb-4 dark:border-[#262930]">
+        <div className="space-y-0.5">
+          <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+            Repuestos sanos encontrados ({visibleList.length})
+          </h2>
+          <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+            Verifica lado a lado cada coincidencia, confirma los repuestos válidos y descarga la
+            lista o el script seguro con cuarentena.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCopyPairs()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copiar lista
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadTxt}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            .txt
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            .csv
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadShellScript}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            Script seguro .sh (Mac/Linux)
+          </button>
+        </div>
+      </div>
+
+      {/* Main Layout: Sidebar queue + Side-by-side comparator */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left column: Match queue */}
+        <aside className="space-y-2 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-3 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-3">
+          <div className="flex items-center justify-between px-1 pb-2 text-xs">
+            <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+              Coincidencias
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+              <input
+                type="checkbox"
+                checked={showDiscarded}
+                onChange={(e) => setShowDiscarded(e.target.checked)}
+                className="accent-[#2563EB]"
+              />
+              Ver descartados
+            </label>
+          </div>
+
+          <ul className="max-h-[640px] space-y-1.5 overflow-y-auto">
+            {visibleList.map((m) => {
+              const selected = activeMatch?.id === m.id;
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectMatch(m.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg border p-2 text-left transition-colors ${
+                      selected
+                        ? 'border-[#2563EB] bg-[#2563EB]/8 dark:bg-[#2563EB]/15'
+                        : 'border-transparent hover:bg-[#F6F7F9] dark:hover:bg-[#22252C]'
+                    }`}
+                  >
+                    <div className="h-10 w-12 shrink-0 overflow-hidden rounded bg-[#181A1F]">
+                      {m.replacementPhoto.thumbnailUrl && (
+                        <img
+                          src={m.replacementPhoto.thumbnailUrl}
+                          alt={m.replacementPhoto.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 text-xs">
+                      <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
+                        {m.problemPhoto.name}
+                      </p>
+                      <p className="truncate text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                        {formatReplacementStatus(m.status)}
+                      </p>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+
+        {/* Right column: Side-by-side Comparison Studio */}
+        <div className="space-y-4 lg:col-span-9">
+          {activeMatch ? (
+            <>
+              {/* Viewer controls */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                  <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                    {formatMatchMethodLabel(activeMatch.matchMethod)}
+                  </span>
+                  {activeMatch.hammingDistance !== null && (
+                    <>
+                      {' · '}
+                      <span className="font-mono">dHash Δ {activeMatch.hammingDistance}</span>
+                    </>
+                  )}
+                  {' · '}
+                  <span>{formatReplacementStatus(activeMatch.status)}</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] p-0.5 dark:border-[#282B33] dark:bg-[#121316]">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('side_by_side')}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                        viewMode === 'side_by_side'
+                          ? 'bg-[#2563EB] text-white'
+                          : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                      }`}
+                    >
+                      <Columns2 className="h-3.5 w-3.5" />
+                      Lado a lado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('curtain')}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                        viewMode === 'curtain'
+                          ? 'bg-[#2563EB] text-white'
+                          : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      Cortina
+                    </button>
+                  </div>
+
+                  {viewMode === 'side_by_side' && (
+                    <button
+                      type="button"
+                      onClick={() => setZoom100((z) => !z)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5]"
+                    >
+                      {zoom100 ? (
+                        <Minimize2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      )}
+                      {zoom100 ? 'Ajustar' : 'Zoom 100 %'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Viewport */}
+              {viewMode === 'curtain' ? (
+                <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                  <div className="flex justify-between text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                    <span>Izquierda: Foto con error ({activeMatch.problemPhoto.name})</span>
+                    <span className="font-mono tabular-nums">{curtainPos}%</span>
+                    <span>Derecha: Repuesto sano ({activeMatch.replacementPhoto.name})</span>
+                  </div>
+                  <div className="photo-canvas-bg relative h-[380px] w-full overflow-hidden rounded-lg border border-[#282B33]">
+                    {backupUrl && (
+                      <img
+                        src={backupUrl}
+                        alt={activeMatch.replacementPhoto.relativePath}
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 h-full w-full object-contain"
+                      />
+                    )}
+                    {primaryUrl && (
+                      <div
+                        className="absolute inset-0 overflow-hidden"
+                        style={{ clipPath: `inset(0 ${100 - curtainPos}% 0 0)` }}
+                      >
+                        <img
+                          src={primaryUrl}
+                          alt={activeMatch.problemPhoto.relativePath}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    )}
+                    <div
+                      className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#3B82F6]"
+                      style={{ left: `${curtainPos}%` }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={curtainPos}
+                    onChange={(e) => setCurtainPos(Number(e.target.value))}
+                    className="w-full accent-[#2563EB]"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <CompareCard
+                    label={`Dispositivo 1 · Con error (${primaryLabel ?? 'Principal'})`}
+                    record={activeMatch.problemPhoto}
+                    imageUrl={primaryUrl}
+                    zoom100={zoom100}
+                  />
+                  <CompareCard
+                    label={`Dispositivo 2 · Repuesto sano (${activeMatch.backupSourceLabel})`}
+                    record={activeMatch.replacementPhoto}
+                    imageUrl={backupUrl}
+                    zoom100={zoom100}
+                  />
+                </div>
+              )}
+
+              {/* Decision bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busyMatchId === activeMatch.id}
+                    onClick={() => onConfirmMatch(activeMatch.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Confirmar como repuesto válido
+                  </button>
+
+                  {canWriteDirect && activeMatch.status !== 'replaced_on_disk' && (
+                    <button
+                      type="button"
+                      disabled={busyMatchId === activeMatch.id}
+                      onClick={() => void onReplaceOnDisk(activeMatch)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#16A34A]/50 bg-[#16A34A]/10 px-4 py-2 text-xs font-semibold text-[#16A34A] hover:bg-[#16A34A]/15 disabled:opacity-50 dark:text-[#4ADE80]"
+                    >
+                      <HardDriveDownload className="h-3.5 w-3.5" />
+                      Sustituir en disco (respaldo en {QUARANTINE_DIR}/)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={busyMatchId === activeMatch.id}
+                    onClick={() => onDiscardMatch(activeMatch.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Descartar coincidencia
+                  </button>
+                </div>
+
+                {activeMatch.actionNote && (
+                  <span className="font-mono text-[11px] text-[#16A34A] dark:text-[#4ADE80]">
+                    {activeMatch.actionNote}
+                  </span>
+                )}
+              </div>
+
+              {/* Forensic row profile comparison */}
+              <div className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                <RowProfileChart
+                  primary={activeMatch.problemPhoto}
+                  secondary={activeMatch.replacementPhoto}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-10 text-center text-sm text-[#5A6270] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
+              Todas las coincidencias han sido descartadas. Activa "Ver descartados" o escanea otro
+              disco en el Paso 2.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CompareCard({
+  label,
+  record,
+  imageUrl,
+  zoom100,
+}: {
+  label: string;
+  record: PhotoFileRecord;
+  imageUrl: string | null;
+  zoom100: boolean;
+}) {
+  const healthCls =
+    record.health === 'sana'
+      ? 'text-[#16A34A] dark:text-[#4ADE80]'
+      : record.health === 'sospechosa'
+        ? 'text-[#D97706] dark:text-[#FBBF24]'
+        : 'text-[#DC2626] dark:text-[#F87171]';
+
+  return (
+    <div className="flex flex-col rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] dark:border-[#282B33] dark:bg-[#1A1C20]">
+      <div className="flex items-center justify-between gap-2 border-b border-[#E2E5EC] px-4 py-2.5 dark:border-[#282B33]">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]">{label}</p>
+          <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+            {record.relativePath}
+          </p>
+        </div>
+        <span className={`text-xs font-semibold shrink-0 ${healthCls}`}>
+          {formatHealthLabel(record.health)}
+        </span>
+      </div>
+
+      <div
+        className={`photo-canvas-bg flex h-[300px] w-full items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
+          zoom100 ? 'overflow-auto' : 'overflow-hidden'
+        }`}
+      >
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt={record.relativePath}
+            referrerPolicy="no-referrer"
+            className={zoom100 ? 'max-w-none' : 'h-full w-full object-contain'}
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-xs text-[#9BA1AE]">
+            <FileWarning className="h-7 w-7 text-[#DC2626]" />
+            <span>No decodificable</span>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2.5 p-3.5 text-xs">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#14171F] dark:text-[#E2E6EE] tabular-nums">
+          <span>{formatResolution(record.width, record.height)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatBytes(record.size)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{record.format}</span>
+        </div>
+
+        <div className="space-y-1 border-t border-[#E2E5EC] pt-2 dark:border-[#282B33]">
+          {record.findings.map((f, idx) => (
+            <div key={`${f.code}-${idx}`} className="flex items-start gap-1.5 text-[11px]">
+              {f.severity === 'error' ? (
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#DC2626] dark:text-[#F87171]" />
+              ) : f.severity === 'warning' ? (
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97706] dark:text-[#FBBF24]" />
+              ) : (
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A] dark:text-[#4ADE80]" />
+              )}
+              <span className="text-[#5A6270] dark:text-[#C5CAD6]">{f.label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

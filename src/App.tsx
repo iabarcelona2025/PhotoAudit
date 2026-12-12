@@ -1,41 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
-import { AuditLogView } from './components/AuditLogView';
-import { ComparisonTableView } from './components/ComparisonTableView';
-import { DecisionStudioView } from './components/DecisionStudioView';
-import { FolderSetupView } from './components/FolderSetupView';
-import { ActiveTab, TopBar } from './components/TopBar';
-import { WorkspaceStats, WorkspaceToolbar } from './components/WorkspaceToolbar';
-import {
-  buildAuditLogCsv,
-  buildComparisonCsv,
-  triggerCsvDownload,
-} from './engine/csvExport';
-import { createSyntheticDemoWorkspace } from './engine/demoGenerator';
-import { executeGroupDecision, importMiOnlyToLab } from './engine/fileOperations';
+import { BellRing, X } from 'lucide-react';
+import { ReplacementsStudioView } from './components/ReplacementsStudioView';
+import { Step1AnalyzerView } from './components/Step1AnalyzerView';
+import { Step2BackupHunterView } from './components/Step2BackupHunterView';
+import { ActiveView, TopBar } from './components/TopBar';
+import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { buildProblemListText, triggerTextDownload } from './engine/csvExport';
+import { createSyntheticDemoDisks } from './engine/demoGenerator';
 import { analyzePhotoFile } from './engine/forensicAnalyzer';
-import { pickNativeDirectory } from './engine/fsAdapter';
-import { matchLabAndMiPhotos } from './engine/matcher';
 import {
-  AuditLogEntry,
-  ComparisonGroup,
-  DecisionAction,
+  BrowserFileListAdapter,
+  pickNativeDirectory,
+  VirtualDirectoryAdapter,
+} from './engine/fsAdapter';
+import {
+  executeSafeReplacementOnDisk,
+  findMatchesForBackupCandidate,
+} from './engine/replacementMatcher';
+import {
   DirectoryAdapter,
   PhotoFileRecord,
-  QUARANTINE_LAB_DIR,
-  QUARANTINE_MI_DIR,
+  ReplacementCandidate,
   ScanConfig,
   ScanProgress,
+  SKIP_QUARANTINE_DIRS,
 } from './engine/types';
 
+const STORAGE_CATALOG_KEY = 'photoaudit_step1_catalog_v1';
+
 const DEFAULT_CONFIG: ScanConfig = {
-  mode: 'copiar',
-  matchByFilename: false,
+  flatBandMinPercent: 14,
+  matchByFilename: true,
   maxDHashDistance: 10,
   maxTopDHashDistance: 9,
-  flatBandMinPercent: 14,
-  thumbnailResolutionRatio: 1.25,
-  thumbnailSizeRatio: 1.4,
 };
 
 const IDLE_PROGRESS: ScanProgress = {
@@ -43,198 +40,216 @@ const IDLE_PROGRESS: ScanProgress = {
   message: '',
   current: 0,
   total: 0,
-  skippedQuarantineLab: 0,
-  skippedQuarantineMi: 0,
+  skippedQuarantine: 0,
+  healthyCount: 0,
+  suspectCount: 0,
+  damagedCount: 0,
+  matchesFoundLive: 0,
 };
 
 interface ToastNotice {
   id: number;
-  tone: 'ok' | 'error';
+  tone: 'ok' | 'alert' | 'error';
   text: string;
+  matchId?: string;
+}
+
+interface PersistedCatalog {
+  primaryLabel: string;
+  problemPhotos: PhotoFileRecord[];
+}
+
+function loadSavedCatalog(): PersistedCatalog | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_CATALOG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedCatalog;
+    if (parsed && typeof parsed.primaryLabel === 'string' && Array.isArray(parsed.problemPhotos)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore invalid storage data
+  }
+  return null;
+}
+
+function saveProblemCatalog(primaryLabel: string, problemPhotos: PhotoFileRecord[]): void {
+  try {
+    localStorage.setItem(
+      STORAGE_CATALOG_KEY,
+      JSON.stringify({ primaryLabel, problemPhotos })
+    );
+  } catch {
+    // Fallback without thumbnails if storage quota is tight
+    try {
+      const compact = problemPhotos.map((p) => ({ ...p, thumbnailUrl: null }));
+      localStorage.setItem(
+        STORAGE_CATALOG_KEY,
+        JSON.stringify({ primaryLabel, problemPhotos: compact })
+      );
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  }
 }
 
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
-      const saved = localStorage.getItem('lab_mi_theme');
+      const saved = localStorage.getItem('photoaudit_theme');
       if (saved === 'light' || saved === 'dark') return saved;
     } catch {
-      // Ignore storage access errors
+      // Ignore storage errors
     }
     return 'dark';
   });
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('carpetas');
-  const [labAdapter, setLabAdapter] = useState<DirectoryAdapter | null>(null);
-  const [miAdapter, setMiAdapter] = useState<DirectoryAdapter | null>(null);
+  const [activeView, setActiveView] = useState<ActiveView>('analizar');
   const [config, setConfig] = useState<ScanConfig>(DEFAULT_CONFIG);
-  const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
-  const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const [groups, setGroups] = useState<ComparisonGroup[]>([]);
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
-  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
-  const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
-  const [isBatchImporting, setIsBatchImporting] = useState(false);
+  // Step 1 state (primary device)
+  const [primaryAdapter, setPrimaryAdapter] = useState<DirectoryAdapter | null>(null);
+  const [primaryLabel, setPrimaryLabel] = useState<string | null>(() => loadSavedCatalog()?.primaryLabel ?? null);
+  const [primaryPhotos, setPrimaryPhotos] = useState<PhotoFileRecord[]>(
+    () => loadSavedCatalog()?.problemPhotos ?? []
+  );
+  const [step1Progress, setStep1Progress] = useState<ScanProgress>(IDLE_PROGRESS);
+  const [step1Error, setStep1Error] = useState<string | null>(null);
+
+  // Step 2 & 3 state (secondary backup disks & found replacements)
+  const [backupAdaptersByLabel, setBackupAdaptersByLabel] = useState<
+    Record<string, DirectoryAdapter>
+  >({});
+  const [scannedBackupLabels, setScannedBackupLabels] = useState<string[]>([]);
+  const [step2Progress, setStep2Progress] = useState<ScanProgress>(IDLE_PROGRESS);
+  const [step2Error, setStep2Error] = useState<string | null>(null);
+  const [replacements, setReplacements] = useState<ReplacementCandidate[]>([]);
+  const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
+  const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
+
+  // Optional simulated backup disk ready for Step 2 when user runs Simulation
+  const simBackupRef = useRef<VirtualDirectoryAdapter | null>(null);
+  const [hasSimBackup, setHasSimBackup] = useState(false);
+
   const [toast, setToast] = useState<ToastNotice | null>(null);
-
-  const abortRef = useRef<AbortController | null>(null);
+  const abortStep1Ref = useRef<AbortController | null>(null);
+  const abortStep2Ref = useRef<AbortController | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
-      localStorage.setItem('lab_mi_theme', theme);
+      localStorage.setItem('photoaudit_theme', theme);
     } catch {
-      // Ignore storage access errors
+      // Ignore storage errors
     }
   }, [theme]);
 
-  const showToast = useCallback((text: string, tone: 'ok' | 'error' = 'ok') => {
-    const id = Date.now();
-    setToast({ id, tone, text });
-    window.setTimeout(() => {
-      setToast((curr) => (curr && curr.id === id ? null : curr));
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (text: string, tone: 'ok' | 'alert' | 'error' = 'ok', matchId?: string) => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setToast({ id, tone, text, matchId });
+      window.setTimeout(() => {
+        setToast((curr) => (curr && curr.id === id ? null : curr));
+      }, tone === 'alert' ? 6000 : 4200);
+    },
+    []
+  );
 
-  const stats: WorkspaceStats | null = useMemo(() => {
-    if (groups.length === 0) return null;
-    let totalLab = 0;
-    let totalMi = 0;
-    let pendingDecisions = 0;
-    let damagedLab = 0;
-    let suspectLab = 0;
-    let thumbnailsLab = 0;
-    let onlyMi = 0;
+  const problemPhotos = useMemo(
+    () => primaryPhotos.filter((p) => p.health === 'dañada' || p.health === 'sospechosa'),
+    [primaryPhotos]
+  );
 
-    for (const g of groups) {
-      if (g.lab) {
-        totalLab++;
-        if (g.lab.health === 'dañada') damagedLab++;
-        if (g.lab.health === 'sospechosa') suspectLab++;
-      }
-      if (g.mi) totalMi++;
-      if (g.requiresDecision && g.decision === 'pending') pendingDecisions++;
-      if (g.alertKind === 'possible_lab_thumbnail') thumbnailsLab++;
-      if (g.alertKind === 'only_mi' && g.decision !== 'imported_to_lab') onlyMi++;
-    }
+  const activeReplacements = useMemo(
+    () => replacements.filter((r) => r.status !== 'discarded'),
+    [replacements]
+  );
 
-    return {
-      totalLab,
-      totalMi,
-      pendingDecisions,
-      damagedLab,
-      suspectLab,
-      thumbnailsLab,
-      onlyMi,
-    };
-  }, [groups]);
+  const pendingReplacementsCount = useMemo(
+    () => replacements.filter((r) => r.status === 'pending').length,
+    [replacements]
+  );
 
-  const pendingCount = stats?.pendingDecisions ?? 0;
+  const isAnyScanning =
+    step1Progress.phase === 'listing' ||
+    step1Progress.phase === 'analyzing' ||
+    step2Progress.phase === 'listing' ||
+    step2Progress.phase === 'analyzing';
 
-  const isScanning =
-    progress.phase === 'listing' ||
-    progress.phase === 'analyzing_lab' ||
-    progress.phase === 'analyzing_mi' ||
-    progress.phase === 'matching';
-
-  const handlePickLab = useCallback(async () => {
-    setPickerError(null);
-    try {
-      const adapter = await pickNativeDirectory('lab-recovery-dir');
-      setLabAdapter(adapter);
-      showToast(`Carpeta LAB seleccionada: ${adapter.label}`);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo abrir el selector de carpeta LAB.';
-      setPickerError(msg);
-    }
-  }, [showToast]);
-
-  const handlePickMi = useCallback(async () => {
-    setPickerError(null);
-    try {
-      const adapter = await pickNativeDirectory('mi-backup-dir');
-      setMiAdapter(adapter);
-      showToast(`Carpeta MI seleccionada: ${adapter.label}`);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo abrir el selector de carpeta MI.';
-      setPickerError(msg);
-    }
-  }, [showToast]);
-
-  const runScan = useCallback(
-    async (
-      targetLab: DirectoryAdapter,
-      targetMi: DirectoryAdapter,
-      activeConfig: ScanConfig
-    ) => {
-      abortRef.current?.abort();
+  // Step 1: Scan a single folder on the primary device
+  const runPrimaryScan = useCallback(
+    async (adapter: DirectoryAdapter, activeConfig: ScanConfig) => {
+      abortStep1Ref.current?.abort();
       const controller = new AbortController();
-      abortRef.current = controller;
+      abortStep1Ref.current = controller;
       const signal = controller.signal;
 
-      setPickerError(null);
-      setProgress({
+      setPrimaryAdapter(adapter);
+      setPrimaryLabel(adapter.label);
+      setStep1Error(null);
+      setReplacements([]);
+      setScannedBackupLabels([]);
+      setBackupAdaptersByLabel({});
+      setActiveMatchId(null);
+
+      setStep1Progress({
+        ...IDLE_PROGRESS,
         phase: 'listing',
-        message: 'Recorriendo carpetas LAB y MI (omitiendo cuarentenas)…',
-        current: 0,
-        total: 0,
-        skippedQuarantineLab: 0,
-        skippedQuarantineMi: 0,
+        message: `Leyendo fotos en "${adapter.label}"…`,
       });
 
       try {
-        const [labList, miList] = await Promise.all([
-          targetLab.listPhotoFiles([QUARANTINE_LAB_DIR], signal),
-          targetMi.listPhotoFiles([QUARANTINE_MI_DIR], signal),
-        ]);
+        const { files, skippedQuarantineCount } = await adapter.listPhotoFiles(
+          SKIP_QUARANTINE_DIRS,
+          signal
+        );
 
-        const totalFiles = labList.files.length + miList.files.length;
-        if (totalFiles === 0) {
-          setGroups([]);
-          setActiveGroupId(null);
-          setProgress({
+        if (files.length === 0) {
+          setPrimaryPhotos([]);
+          setStep1Progress({
+            ...IDLE_PROGRESS,
             phase: 'done',
-            message: 'No se encontraron imágenes compatibles en LAB ni en MI.',
-            current: 0,
-            total: 0,
-            skippedQuarantineLab: labList.skippedQuarantineCount,
-            skippedQuarantineMi: miList.skippedQuarantineCount,
+            message: 'No se encontraron imágenes compatibles en esta carpeta.',
+            skippedQuarantine: skippedQuarantineCount,
           });
+          showToast('No se encontraron fotografías compatibles en la carpeta elegida.', 'error');
           return;
         }
 
-        const labRecords: PhotoFileRecord[] = [];
-        const miRecords: PhotoFileRecord[] = [];
-        let processed = 0;
+        const results: PhotoFileRecord[] = [];
+        let healthy = 0;
+        let suspect = 0;
+        let damaged = 0;
 
-        for (const entry of labList.files) {
+        for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
-          setProgress({
-            phase: 'analyzing_lab',
-            message: `Analizando LAB: ${entry.relativePath}`,
-            current: processed,
-            total: totalFiles,
-            skippedQuarantineLab: labList.skippedQuarantineCount,
-            skippedQuarantineMi: miList.skippedQuarantineCount,
+          const entry = files[i];
+
+          setStep1Progress({
+            phase: 'analyzing',
+            message: `Analizando: ${entry.relativePath}`,
+            current: i,
+            total: files.length,
+            skippedQuarantine: skippedQuarantineCount,
+            healthyCount: healthy,
+            suspectCount: suspect,
+            damagedCount: damaged,
+            matchesFoundLive: 0,
           });
 
           try {
-            const buf = await targetLab.readFileBuffer(entry.relativePath);
-            const rec = await analyzePhotoFile(entry, 'LAB', buf, activeConfig);
-            labRecords.push(rec);
+            const buf = await adapter.readFileBuffer(entry.relativePath);
+            const rec = await analyzePhotoFile(entry, 'PRIMARY', adapter.label, buf, activeConfig);
+            results.push(rec);
+            if (rec.health === 'sana') healthy++;
+            else if (rec.health === 'sospechosa') suspect++;
+            else damaged++;
           } catch (err) {
-            labRecords.push({
-              id: `LAB:${entry.relativePath}`,
-              origin: 'LAB',
+            damaged++;
+            results.push({
+              id: `PRIMARY:${adapter.label}:${entry.relativePath}`,
+              origin: 'PRIMARY',
+              sourceLabel: adapter.label,
               name: entry.name,
               relativePath: entry.relativePath,
               size: entry.size,
@@ -252,8 +267,8 @@ export default function App() {
                 {
                   code: 'READ_ERROR',
                   severity: 'error',
-                  label: 'Error de lectura del archivo',
-                  detail: err instanceof Error ? err.message : 'No se pudo leer el archivo.',
+                  label: 'No se pudo leer el archivo',
+                  detail: err instanceof Error ? err.message : 'Error de lectura en disco.',
                 },
               ],
               bandAnalysis: null,
@@ -264,416 +279,440 @@ export default function App() {
             });
           }
 
-          processed++;
-          if (processed % 3 === 0) {
+          if ((i + 1) % 3 === 0) {
             await new Promise((r) => setTimeout(r, 0));
           }
         }
 
-        for (const entry of miList.files) {
-          if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
-          setProgress({
-            phase: 'analyzing_mi',
-            message: `Analizando MI: ${entry.relativePath}`,
-            current: processed,
-            total: totalFiles,
-            skippedQuarantineLab: labList.skippedQuarantineCount,
-            skippedQuarantineMi: miList.skippedQuarantineCount,
-          });
-
-          try {
-            const buf = await targetMi.readFileBuffer(entry.relativePath);
-            const rec = await analyzePhotoFile(entry, 'MI', buf, activeConfig);
-            miRecords.push(rec);
-          } catch (err) {
-            miRecords.push({
-              id: `MI:${entry.relativePath}`,
-              origin: 'MI',
-              name: entry.name,
-              relativePath: entry.relativePath,
-              size: entry.size,
-              lastModified: entry.lastModified,
-              format: 'DESCONOCIDO',
-              extension: '',
-              width: 0,
-              height: 0,
-              decodesOk: false,
-              eofMarkerOk: false,
-              rawContainerOk: null,
-              embeddedPreviewFound: null,
-              health: 'dañada',
-              findings: [
-                {
-                  code: 'READ_ERROR',
-                  severity: 'error',
-                  label: 'Error de lectura del archivo',
-                  detail: err instanceof Error ? err.message : 'No se pudo leer el archivo.',
-                },
-              ],
-              bandAnalysis: null,
-              sha256: `err-${entry.relativePath}`,
-              dHash: null,
-              dHashTop: null,
-              thumbnailUrl: null,
-            });
-          }
-
-          processed++;
-          if (processed % 3 === 0) {
-            await new Promise((r) => setTimeout(r, 0));
-          }
-        }
-
-        setProgress({
-          phase: 'matching',
-          message: 'Agrupando por SHA-256, dHash, mitad superior y nombre…',
-          current: totalFiles,
-          total: totalFiles,
-          skippedQuarantineLab: labList.skippedQuarantineCount,
-          skippedQuarantineMi: miList.skippedQuarantineCount,
+        // Sort so damaged appear first, then suspect, then healthy
+        const rank = { dañada: 0, sospechosa: 1, sana: 2 } as const;
+        results.sort((a, b) => {
+          const d = rank[a.health] - rank[b.health];
+          return d !== 0 ? d : a.relativePath.localeCompare(b.relativePath, 'es');
         });
 
-        await new Promise((r) => setTimeout(r, 0));
-        const matched = matchLabAndMiPhotos(labRecords, miRecords, activeConfig);
-        const firstPending = matched.find((g) => g.requiresDecision && g.decision === 'pending');
-        const pendingTotal = matched.filter(
-          (g) => g.requiresDecision && g.decision === 'pending'
-        ).length;
+        setPrimaryPhotos(results);
+        const problems = results.filter((p) => p.health !== 'sana');
+        saveProblemCatalog(adapter.label, problems);
 
-        setGroups(matched);
-        setActiveGroupId(firstPending?.id ?? matched[0]?.id ?? null);
-        setProgress({
+        setStep1Progress({
           phase: 'done',
-          message:
-            pendingTotal > 0
-              ? `Análisis completado · Pausado con ${pendingTotal} casos para decidir`
-              : `Análisis completado · ${matched.length} grupos sin conflictos pendientes`,
-          current: totalFiles,
-          total: totalFiles,
-          skippedQuarantineLab: labList.skippedQuarantineCount,
-          skippedQuarantineMi: miList.skippedQuarantineCount,
+          message: `Análisis completado en "${adapter.label}"`,
+          current: files.length,
+          total: files.length,
+          skippedQuarantine: skippedQuarantineCount,
+          healthyCount: healthy,
+          suspectCount: suspect,
+          damagedCount: damaged,
+          matchesFoundLive: 0,
         });
 
-        setLogs((prev) => [
-          {
-            id: `SCAN-${Date.now().toString(36)}`,
-            timestamp: new Date().toISOString(),
-            action: 'scan_summary',
-            summary: `Escaneo completado: ${labRecords.length} en LAB, ${miRecords.length} en MI, ${pendingTotal} pausadas para decisión (omitidas en cuarentena: ${labList.skippedQuarantineCount} LAB / ${miList.skippedQuarantineCount} MI).`,
-            status: 'ok',
-          },
-          ...prev,
-        ]);
-
-        // Automatic pause on Decision Studio when cases require user review
-        if (firstPending) {
-          setActiveTab('decisiones');
-          showToast(
-            `Pausa interactiva: ${pendingTotal} ${pendingTotal === 1 ? 'foto requiere' : 'fotos requieren'} tu decisión.`
-          );
-        } else {
-          setActiveTab('tabla');
-          showToast('Escaneo finalizado sin conflictos pendientes.');
-        }
+        showToast(
+          problems.length > 0
+            ? `Análisis finalizado: ${problems.length} ficheros con problemas encontrados.`
+            : `Análisis finalizado: las ${healthy} fotos están sanas.`
+        );
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          setProgress((p) => ({
+          setStep1Progress((p) => ({
             ...p,
             phase: 'cancelled',
-            message: 'Análisis cancelado por el usuario.',
+            message: 'Análisis cancelado.',
           }));
           return;
         }
-        const msg = err instanceof Error ? err.message : 'Error inesperado durante el análisis.';
-        setProgress((p) => ({
-          ...p,
-          phase: 'error',
-          message: 'El análisis se detuvo por un error.',
-          errorMessage: msg,
-        }));
-        showToast(msg, 'error');
+        const msg = err instanceof Error ? err.message : 'Error durante el análisis.';
+        setStep1Error(msg);
+        setStep1Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
       }
     },
     [showToast]
   );
 
-  const handleStartScan = useCallback(() => {
-    if (!labAdapter || !miAdapter) return;
-    void runScan(labAdapter, miAdapter, config);
-  }, [labAdapter, miAdapter, config, runScan]);
+  // Step 2: Scan a secondary disk/folder and emit REAL-TIME alerts for healthy replacements
+  const runBackupScan = useCallback(
+    async (adapter: DirectoryAdapter, activeConfig: ScanConfig) => {
+      if (problemPhotos.length === 0) return;
 
-  const handleLoadSimulation = useCallback(async () => {
-    setPickerError(null);
-    try {
-      const { lab, mi } = await createSyntheticDemoWorkspace();
-      setLabAdapter(lab);
-      setMiAdapter(mi);
-      await runScan(lab, mi, config);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'No se pudo generar el entorno de simulación.';
-      setPickerError(msg);
-    }
-  }, [config, runScan]);
+      abortStep2Ref.current?.abort();
+      const controller = new AbortController();
+      abortStep2Ref.current = controller;
+      const signal = controller.signal;
 
-  const handleCancelScan = useCallback(() => {
-    abortRef.current?.abort();
-  }, []);
+      setStep2Error(null);
+      setBackupAdaptersByLabel((prev) => ({ ...prev, [adapter.label]: adapter }));
+      setScannedBackupLabels((prev) =>
+        prev.includes(adapter.label) ? prev : [...prev, adapter.label]
+      );
 
-  const handleDecide = useCallback(
-    async (group: ComparisonGroup, action: DecisionAction) => {
-      if (!labAdapter || !miAdapter) return;
-      setBusyGroupId(group.id);
+      setStep2Progress({
+        ...IDLE_PROGRESS,
+        phase: 'listing',
+        message: `Leyendo fotos en segundo dispositivo "${adapter.label}"…`,
+      });
+
       try {
-        const result = await executeGroupDecision(
-          group,
-          action,
-          config.mode,
-          labAdapter,
-          miAdapter
+        const { files, skippedQuarantineCount } = await adapter.listPhotoFiles(
+          SKIP_QUARANTINE_DIRS,
+          signal
         );
 
-        let nextPendingId: string | null = null;
-        setGroups((prev) => {
-          const updated = prev.map((item) =>
-            item.id === group.id
-              ? {
-                  ...item,
-                  decision: result.newDecision,
-                  decisionNote: result.decisionNote,
-                  resolvedAt: new Date().toISOString(),
-                }
-              : item
-          );
-          const next = updated.find(
-            (item) => item.id !== group.id && item.requiresDecision && item.decision === 'pending'
-          );
-          nextPendingId = next?.id ?? null;
-          return updated;
-        });
-
-        setLogs((prev) => [...result.logs.reverse(), ...prev]);
-        setActiveGroupId(nextPendingId);
-
-        const labelMap: Record<DecisionAction, string> = {
-          replace_lab: `LAB sustituida con MI (original respaldado en LAB/${QUARANTINE_LAB_DIR}/).`,
-          keep_lab:
-            config.mode === 'mover'
-              ? `LAB mantenida · copia MI movida a MI/${QUARANTINE_MI_DIR}/.`
-              : 'LAB mantenida · MI intacta.',
-          untouched: 'Par marcado como sin tocar.',
-          skip: 'Caso saltado para revisión posterior.',
-        };
-        showToast(labelMap[action]);
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'No se pudo ejecutar la operación en disco.';
-        setLogs((prev) => [
-          {
-            id: `ERR-${Date.now().toString(36)}`,
-            timestamp: new Date().toISOString(),
-            action: 'error',
-            summary: msg,
-            sourcePath: group.lab?.relativePath ?? group.mi?.relativePath,
-            status: 'error',
-          },
-          ...prev,
-        ]);
-        showToast(msg, 'error');
-      } finally {
-        setBusyGroupId(null);
-      }
-    },
-    [labAdapter, miAdapter, config.mode, showToast]
-  );
-
-  const handleImportSingleMi = useCallback(
-    async (group: ComparisonGroup) => {
-      if (!labAdapter || !miAdapter) return;
-      setBusyGroupId(group.id);
-      try {
-        const result = await importMiOnlyToLab(group, config.mode, labAdapter, miAdapter);
-        setGroups((prev) =>
-          prev.map((item) =>
-            item.id === group.id
-              ? {
-                  ...item,
-                  decision: result.newDecision,
-                  decisionNote: result.decisionNote,
-                  resolvedAt: new Date().toISOString(),
-                }
-              : item
-          )
-        );
-        setLogs((prev) => [...result.logs.reverse(), ...prev]);
-        showToast(result.decisionNote);
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Error al traer la fotografía desde MI.';
-        showToast(msg, 'error');
-      } finally {
-        setBusyGroupId(null);
-      }
-    },
-    [labAdapter, miAdapter, config.mode, showToast]
-  );
-
-  const handleImportAllMiOnly = useCallback(
-    async (targets: ComparisonGroup[]) => {
-      if (!labAdapter || !miAdapter || targets.length === 0) return;
-      setIsBatchImporting(true);
-      let okCount = 0;
-      const newLogs: AuditLogEntry[] = [];
-      const doneMap = new Map<string, string>();
-
-      try {
-        for (const group of targets) {
-          const result = await importMiOnlyToLab(group, config.mode, labAdapter, miAdapter);
-          doneMap.set(group.id, result.decisionNote);
-          newLogs.push(...result.logs);
-          okCount++;
+        if (files.length === 0) {
+          setStep2Progress({
+            ...IDLE_PROGRESS,
+            phase: 'done',
+            message: `No se encontraron imágenes en "${adapter.label}".`,
+            skippedQuarantine: skippedQuarantineCount,
+          });
+          showToast(`No se encontraron fotos compatibles en "${adapter.label}".`, 'error');
+          return;
         }
 
-        setGroups((prev) =>
-          prev.map((item) => {
-            const note = doneMap.get(item.id);
-            if (!note) return item;
-            return {
-              ...item,
-              decision: 'imported_to_lab',
-              decisionNote: note,
-              resolvedAt: new Date().toISOString(),
-            };
-          })
-        );
-        setLogs((prev) => [...newLogs.reverse(), ...prev]);
-        showToast(
-          `${okCount} ${okCount === 1 ? 'foto traída' : 'fotos traídas'} a LAB/_desde_MI/ manteniendo subcarpetas.`
-        );
+        let healthy = 0;
+        let suspect = 0;
+        let damaged = 0;
+        let matchesFoundLive = 0;
+
+        for (let i = 0; i < files.length; i++) {
+          if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
+          const entry = files[i];
+
+          setStep2Progress({
+            phase: 'analyzing',
+            message: `Buscando repuestos en "${adapter.label}": ${entry.relativePath}`,
+            current: i,
+            total: files.length,
+            skippedQuarantine: skippedQuarantineCount,
+            healthyCount: healthy,
+            suspectCount: suspect,
+            damagedCount: damaged,
+            matchesFoundLive,
+          });
+
+          try {
+            const buf = await adapter.readFileBuffer(entry.relativePath);
+            const rec = await analyzePhotoFile(entry, 'BACKUP', adapter.label, buf, activeConfig);
+
+            if (rec.health === 'sana') {
+              healthy++;
+              const hits = findMatchesForBackupCandidate(rec, problemPhotos, activeConfig);
+
+              if (hits.length > 0) {
+                for (const hit of hits) {
+                  const candidateId = `${hit.problemPhoto.id}::${adapter.label}::${rec.relativePath}`;
+                  const newMatch: ReplacementCandidate = {
+                    id: candidateId,
+                    problemPhoto: hit.problemPhoto,
+                    replacementPhoto: rec,
+                    backupSourceLabel: adapter.label,
+                    matchMethod: hit.matchMethod,
+                    hammingDistance: hit.hammingDistance,
+                    status: 'pending',
+                    foundAt: new Date().toISOString(),
+                  };
+
+                  let added = false;
+                  setReplacements((prev) => {
+                    if (prev.some((existing) => existing.id === candidateId)) {
+                      return prev;
+                    }
+                    added = true;
+                    return [newMatch, ...prev];
+                  });
+
+                  if (added) {
+                    matchesFoundLive++;
+                    setActiveMatchId((curr) => curr ?? candidateId);
+                    showToast(
+                      `¡Repuesto sano encontrado para ${hit.problemPhoto.name} en ${adapter.label}!`,
+                      'alert',
+                      candidateId
+                    );
+                  }
+                }
+              }
+            } else if (rec.health === 'sospechosa') {
+              suspect++;
+            } else {
+              damaged++;
+            }
+          } catch {
+            damaged++;
+          }
+
+          if ((i + 1) % 3 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+
+        setStep2Progress({
+          phase: 'done',
+          message: `Búsqueda finalizada en "${adapter.label}"`,
+          current: files.length,
+          total: files.length,
+          skippedQuarantine: skippedQuarantineCount,
+          healthyCount: healthy,
+          suspectCount: suspect,
+          damagedCount: damaged,
+          matchesFoundLive,
+        });
+
+        if (matchesFoundLive === 0) {
+          showToast(
+            `Escaneo de "${adapter.label}" completado sin nuevos repuestos sanos.`
+          );
+        }
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Error durante la importación por lote desde MI.';
-        showToast(msg, 'error');
-      } finally {
-        setIsBatchImporting(false);
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          setStep2Progress((p) => ({
+            ...p,
+            phase: 'cancelled',
+            message: 'Búsqueda en segundo disco cancelada.',
+          }));
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error al escanear el segundo disco.';
+        setStep2Error(msg);
+        setStep2Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
       }
     },
-    [labAdapter, miAdapter, config.mode, showToast]
+    [problemPhotos, showToast]
   );
 
-  const handleExportComparisonCsv = useCallback(
-    (rows: ComparisonGroup[], suffix = 'comparacion_completa') => {
-      if (rows.length === 0) return;
-      const csv = buildComparisonCsv(rows);
-      const stamp = new Date().toISOString().slice(0, 10);
-      triggerCsvDownload(csv, `LAB_vs_MI_${suffix}_${stamp}.csv`);
-      showToast(`CSV exportado (${rows.length} filas).`);
+  const handleSelectUniversalPrimary = useCallback(
+    (files: FileList) => {
+      simBackupRef.current = null;
+      setHasSimBackup(false);
+      const adapter = new BrowserFileListAdapter(files);
+      void runPrimaryScan(adapter, config);
+    },
+    [config, runPrimaryScan]
+  );
+
+  const handleSelectNativePrimary = useCallback(async () => {
+    setStep1Error(null);
+    try {
+      const adapter = await pickNativeDirectory('photoaudit-primary-dir');
+      simBackupRef.current = null;
+      setHasSimBackup(false);
+      await runPrimaryScan(adapter, config);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setStep1Error(err instanceof Error ? err.message : 'No se pudo abrir la carpeta.');
+    }
+  }, [config, runPrimaryScan]);
+
+  const handleSelectUniversalBackup = useCallback(
+    (files: FileList) => {
+      const adapter = new BrowserFileListAdapter(files);
+      void runBackupScan(adapter, config);
+    },
+    [config, runBackupScan]
+  );
+
+  const handleSelectNativeBackup = useCallback(async () => {
+    setStep2Error(null);
+    try {
+      const adapter = await pickNativeDirectory('photoaudit-backup-dir');
+      await runBackupScan(adapter, config);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setStep2Error(err instanceof Error ? err.message : 'No se pudo abrir el segundo disco.');
+    }
+  }, [config, runBackupScan]);
+
+  const handleLoadSimulation = useCallback(async () => {
+    setStep1Error(null);
+    try {
+      const { primary, backup } = await createSyntheticDemoDisks();
+      simBackupRef.current = backup;
+      setHasSimBackup(true);
+      setActiveView('analizar');
+      await runPrimaryScan(primary, config);
+    } catch (err) {
+      setStep1Error(
+        err instanceof Error ? err.message : 'No se pudo cargar la simulación de prueba.'
+      );
+    }
+  }, [config, runPrimaryScan]);
+
+  const handleRunSimulationBackup = useCallback(() => {
+    if (!simBackupRef.current) return;
+    void runBackupScan(simBackupRef.current, config);
+  }, [config, runBackupScan]);
+
+  const handleConfirmMatch = useCallback(
+    (id: string) => {
+      setReplacements((prev) =>
+        prev.map((m) =>
+          m.id === id
+            ? { ...m, status: 'confirmed', actionNote: 'Confirmado para sustitución' }
+            : m
+        )
+      );
+      showToast('Repuesto confirmado.');
     },
     [showToast]
   );
 
-  const handleExportLogsCsv = useCallback(() => {
-    if (logs.length === 0) return;
-    const csv = buildAuditLogCsv(logs);
+  const handleDiscardMatch = useCallback(
+    (id: string) => {
+      setReplacements((prev) =>
+        prev.map((m) =>
+          m.id === id
+            ? { ...m, status: 'discarded', actionNote: 'Coincidencia descartada' }
+            : m
+        )
+      );
+      showToast('Coincidencia descartada.');
+    },
+    [showToast]
+  );
+
+  const handleReplaceOnDisk = useCallback(
+    async (match: ReplacementCandidate) => {
+      const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
+      if (!primaryAdapter || !backupAdapter) return;
+      setBusyMatchId(match.id);
+      try {
+        const note = await executeSafeReplacementOnDisk(match, primaryAdapter, backupAdapter);
+        setReplacements((prev) =>
+          prev.map((m) =>
+            m.id === match.id
+              ? { ...m, status: 'replaced_on_disk', actionNote: note }
+              : m
+          )
+        );
+        showToast('Archivo sustituido con respaldo verificado en _cuarentena/.');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Error al sustituir el archivo en disco.',
+          'error'
+        );
+      } finally {
+        setBusyMatchId(null);
+      }
+    },
+    [primaryAdapter, backupAdaptersByLabel, showToast]
+  );
+
+  const handleClearSession = useCallback(() => {
+    abortStep1Ref.current?.abort();
+    abortStep2Ref.current?.abort();
+    setPrimaryAdapter(null);
+    setPrimaryLabel(null);
+    setPrimaryPhotos([]);
+    setStep1Progress(IDLE_PROGRESS);
+    setStep2Progress(IDLE_PROGRESS);
+    setReplacements([]);
+    setScannedBackupLabels([]);
+    setBackupAdaptersByLabel({});
+    setActiveMatchId(null);
+    simBackupRef.current = null;
+    setHasSimBackup(false);
+    setActiveView('analizar');
+    try {
+      localStorage.removeItem(STORAGE_CATALOG_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    showToast('Sesión reiniciada.');
+  }, [showToast]);
+
+  const handleQuickDownloadList = useCallback(() => {
+    if (problemPhotos.length === 0) return;
+    const content = buildProblemListText(problemPhotos, 'names') + '\n';
     const stamp = new Date().toISOString().slice(0, 10);
-    triggerCsvDownload(csv, `LAB_vs_MI_registro_${stamp}.csv`);
-    showToast(`Registro CSV exportado (${logs.length} eventos).`);
-  }, [logs, showToast]);
+    triggerTextDownload(content, `ficheros_con_errores_${stamp}.txt`);
+    showToast(`Lista descargada (${problemPhotos.length} ficheros).`);
+  }, [problemPhotos, showToast]);
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-[#14171F] transition-colors duration-150 dark:bg-[#121316] dark:text-[#F1F3F5]">
       <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        pendingCount={pendingCount}
-        totalGroups={groups.length}
-        logCount={logs.length}
-        canStartScan={Boolean(labAdapter && miAdapter)}
-        isScanning={isScanning}
-        onStartScan={handleStartScan}
-        onExportCsv={() => handleExportComparisonCsv(groups, 'comparacion_completa')}
+        activeView={activeView}
+        onSelectView={setActiveView}
+        problemCount={problemPhotos.length}
+        replacementsCount={activeReplacements.length}
+        pendingReplacementsCount={pendingReplacementsCount}
+        onDownloadProblemList={handleQuickDownloadList}
+        onLoadSimulation={() => void handleLoadSimulation()}
+        isBusy={isAnyScanning}
       />
 
       <WorkspaceToolbar
-        mode={config.mode}
-        onChangeMode={(mode) => setConfig((prev) => ({ ...prev, mode }))}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        stats={stats}
-        isSimulation={labAdapter?.kind === 'virtual'}
-        onJumpPending={() => {
-          const next = groups.find((g) => g.requiresDecision && g.decision === 'pending');
-          if (next) setActiveGroupId(next.id);
-          setActiveTab('decisiones');
-        }}
+        primaryLabel={primaryLabel}
+        totalPrimary={primaryPhotos.length}
+        problemCount={problemPhotos.length}
+        replacementsCount={activeReplacements.length}
+        onJumpReplacements={() => setActiveView('repuestos')}
+        onClearSession={handleClearSession}
+        hasSessionData={Boolean(primaryLabel || primaryPhotos.length > 0)}
       />
 
       <main className="pb-16">
-        {activeTab === 'carpetas' && (
-          <FolderSetupView
-            labAdapter={labAdapter}
-            miAdapter={miAdapter}
+        {activeView === 'analizar' && (
+          <Step1AnalyzerView
+            sourceLabel={primaryLabel}
+            photos={primaryPhotos}
             config={config}
-            progress={progress}
-            pickerError={pickerError}
-            hasResults={groups.length > 0}
-            onPickLab={() => void handlePickLab()}
-            onPickMi={() => void handlePickMi()}
-            onLoadSimulation={() => void handleLoadSimulation()}
+            progress={step1Progress}
+            errorBanner={step1Error}
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-            onStartScan={handleStartScan}
-            onCancelScan={handleCancelScan}
-            onOpenDecisionQueue={() => {
-              const next = groups.find((g) => g.requiresDecision && g.decision === 'pending');
-              if (next) setActiveGroupId(next.id);
-              setActiveTab('decisiones');
+            onSelectUniversalFiles={handleSelectUniversalPrimary}
+            onSelectNativeFolder={() => void handleSelectNativePrimary()}
+            onLoadSimulation={() => void handleLoadSimulation()}
+            onCancelScan={() => abortStep1Ref.current?.abort()}
+            onGoToStep2={() => setActiveView('buscar')}
+            onToast={(m) => showToast(m)}
+          />
+        )}
+
+        {activeView === 'buscar' && (
+          <Step2BackupHunterView
+            primaryLabel={primaryLabel}
+            problemPhotos={problemPhotos}
+            replacements={replacements}
+            scannedBackupLabels={scannedBackupLabels}
+            config={config}
+            progress={step2Progress}
+            errorBanner={step2Error}
+            hasSimulationBackup={hasSimBackup}
+            onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+            onSelectUniversalBackup={handleSelectUniversalBackup}
+            onSelectNativeBackup={() => void handleSelectNativeBackup()}
+            onRunSimulationBackup={handleRunSimulationBackup}
+            onCancelScan={() => abortStep2Ref.current?.abort()}
+            onGoToStep1={() => setActiveView('analizar')}
+            onInspectReplacement={(id) => {
+              setActiveMatchId(id);
+              setActiveView('repuestos');
             }}
-            onOpenTable={() => setActiveTab('tabla')}
-            pendingCount={pendingCount}
+            onOpenReplacementsView={() => setActiveView('repuestos')}
           />
         )}
 
-        {activeTab === 'decisiones' && (
-          <DecisionStudioView
-            groups={groups}
-            activeGroupId={activeGroupId}
-            onSelectGroup={(id) => setActiveGroupId(id)}
-            labAdapter={labAdapter}
-            miAdapter={miAdapter}
-            mode={config.mode}
-            busyGroupId={busyGroupId}
-            onDecide={handleDecide}
-            onImportMiOnly={handleImportSingleMi}
-            onGoToTable={() => setActiveTab('tabla')}
-          />
-        )}
-
-        {activeTab === 'tabla' && (
-          <ComparisonTableView
-            groups={groups}
-            busyGroupId={busyGroupId}
-            isBatchImporting={isBatchImporting}
-            onInspectGroup={(id) => {
-              setActiveGroupId(id);
-              setActiveTab('decisiones');
-            }}
-            onImportSingleMi={handleImportSingleMi}
-            onImportAllMiOnly={handleImportAllMiOnly}
-            onExportCsv={handleExportComparisonCsv}
-          />
-        )}
-
-        {activeTab === 'registro' && (
-          <AuditLogView
-            logs={logs}
-            labAdapter={labAdapter}
-            miAdapter={miAdapter}
-            onExportLogsCsv={handleExportLogsCsv}
+        {activeView === 'repuestos' && (
+          <ReplacementsStudioView
+            primaryLabel={primaryLabel}
+            primaryAdapter={primaryAdapter}
+            backupAdaptersByLabel={backupAdaptersByLabel}
+            replacements={replacements}
+            activeMatchId={activeMatchId}
+            busyMatchId={busyMatchId}
+            onSelectMatch={(id) => setActiveMatchId(id)}
+            onConfirmMatch={handleConfirmMatch}
+            onDiscardMatch={handleDiscardMatch}
+            onReplaceOnDisk={handleReplaceOnDisk}
+            onGoToStep2={() => setActiveView('buscar')}
+            onToast={(m) => showToast(m)}
           />
         )}
       </main>
 
-      {/* Non-intrusive toast feedback */}
+      {/* Live Toast / Real-time Replacement Alert */}
       {toast && (
         <div
           role="status"
@@ -681,10 +720,28 @@ export default function App() {
           className={`fixed bottom-5 right-5 z-50 flex max-w-md items-center gap-3 rounded-lg border px-4 py-3 text-xs font-medium shadow-lg ${
             toast.tone === 'error'
               ? 'border-[#DC2626]/50 bg-[#FFFFFF] text-[#DC2626] dark:bg-[#1E1517] dark:text-[#FCA5A5]'
-              : 'border-[#E2E5EC] bg-[#FFFFFF] text-[#14171F] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5]'
+              : toast.tone === 'alert'
+                ? 'border-[#2563EB]/60 bg-[#FFFFFF] text-[#14171F] dark:bg-[#161D2B] dark:text-[#F1F3F5]'
+                : 'border-[#E2E5EC] bg-[#FFFFFF] text-[#14171F] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5]'
           }`}
         >
-          <span>{toast.text}</span>
+          {toast.tone === 'alert' && (
+            <BellRing className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+          )}
+          <span className="flex-1">{toast.text}</span>
+          {toast.matchId && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveMatchId(toast.matchId!);
+                setActiveView('repuestos');
+                setToast(null);
+              }}
+              className="rounded-md bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+            >
+              Ver
+            </button>
+          )}
           <button
             type="button"
             aria-label="Cerrar aviso"

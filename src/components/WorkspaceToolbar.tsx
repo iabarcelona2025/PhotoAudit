@@ -1,106 +1,90 @@
-import { Moon, Sun } from 'lucide-react';
-import { OperationMode } from '../engine/types';
-
-export interface WorkspaceStats {
-  totalLab: number;
-  totalMi: number;
-  pendingDecisions: number;
-  damagedLab: number;
-  suspectLab: number;
-  thumbnailsLab: number;
-  onlyMi: number;
-}
+import { Moon, Sun, Trash2 } from 'lucide-react';
 
 interface WorkspaceToolbarProps {
-  mode: OperationMode;
-  onChangeMode: (mode: OperationMode) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  stats: WorkspaceStats | null;
-  isSimulation: boolean;
-  onJumpPending: () => void;
+  primaryLabel: string | null;
+  totalPrimary: number;
+  problemCount: number;
+  replacementsCount: number;
+  onJumpReplacements: () => void;
+  onClearSession: () => void;
+  hasSessionData: boolean;
 }
 
 export function WorkspaceToolbar({
-  mode,
-  onChangeMode,
   theme,
   onToggleTheme,
-  stats,
-  isSimulation,
-  onJumpPending,
+  primaryLabel,
+  totalPrimary,
+  problemCount,
+  replacementsCount,
+  onJumpReplacements,
+  onClearSession,
+  hasSessionData,
 }: WorkspaceToolbarProps) {
   return (
     <div className="border-b border-[#E2E5EC] bg-[#F6F7F9] dark:border-[#262930] dark:bg-[#16181C]">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
-        {/* Left: Mode segmented control (functional buttons) */}
-        <div className="flex flex-wrap items-center gap-4">
-          <div
-            role="group"
-            aria-label="Modo de operación sobre carpeta MI"
-            className="inline-flex items-center rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] p-0.5 dark:border-[#282B33] dark:bg-[#121316]"
-          >
-            <button
-              type="button"
-              onClick={() => onChangeMode('copiar')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                mode === 'copiar'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
-              }`}
-            >
-              Modo Copiar · No tocar MI
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode('mover')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                mode === 'mover'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
-              }`}
-            >
-              Modo Mover · Cuarentena MI
-            </button>
-          </div>
-
-          <span className="hidden lg:inline text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-            LAB siempre protegida · sustituciones a{' '}
-            <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
-              LAB/_cuarentena_LAB/
+        {/* Left: Quiet unboxed session summary */}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+          {primaryLabel ? (
+            <>
+              <span>
+                Dispositivo 1:{' '}
+                <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
+                  {primaryLabel}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Analizadas{' '}
+                <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
+                  {totalPrimary}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  problemCount > 0
+                    ? 'font-semibold text-[#DC2626] dark:text-[#F87171]'
+                    : 'font-semibold text-[#16A34A] dark:text-[#4ADE80]'
+                }
+              >
+                {problemCount} con problemas
+              </span>
+              {replacementsCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onJumpReplacements}
+                    className="font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+                  >
+                    {replacementsCount} repuestos encontrados
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <span>
+              100 % local en el navegador · Sin servidor · Compatible con Brave, Safari, Chrome y
+              Edge
             </span>
-            {isSimulation && ' · Entorno de simulación activo'}
-          </span>
+          )}
         </div>
 
-        {/* Right: Quiet unboxed tabular stats + Theme toggle */}
-        <div className="flex flex-wrap items-center gap-4">
-          {stats && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
-              <span>
-                LAB <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">{stats.totalLab}</strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                MI <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">{stats.totalMi}</strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              {stats.pendingDecisions > 0 ? (
-                <button
-                  type="button"
-                  onClick={onJumpPending}
-                  className="font-semibold text-[#D97706] hover:underline dark:text-[#F59E0B] whitespace-nowrap shrink-0"
-                >
-                  {stats.pendingDecisions} pendientes de decisión
-                </button>
-              ) : (
-                <span className="text-[#16A34A] dark:text-[#4ADE80]">0 pendientes</span>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>
-                Solo MI <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">{stats.onlyMi}</strong>
-              </span>
-            </div>
+        {/* Right: Reset session + Theme switch */}
+        <div className="flex items-center gap-2">
+          {hasSessionData && (
+            <button
+              type="button"
+              onClick={onClearSession}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#5A6270] whitespace-nowrap shrink-0 transition-colors hover:text-[#DC2626] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Nueva auditoría
+            </button>
           )}
 
           <button

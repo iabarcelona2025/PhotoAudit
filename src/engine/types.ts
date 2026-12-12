@@ -1,6 +1,4 @@
-export type FolderOrigin = 'LAB' | 'MI';
-
-export type OperationMode = 'copiar' | 'mover';
+export type FolderOrigin = 'PRIMARY' | 'BACKUP';
 
 export type HealthStatus = 'sana' | 'sospechosa' | 'dañada';
 
@@ -14,38 +12,17 @@ export type ImageFormatKind =
   | 'RAW-MP4'
   | 'DESCONOCIDO';
 
-export type MatchMethod =
+export type ReplacementMatchMethod =
   | 'sha256'
   | 'dhash'
   | 'dhash_top'
-  | 'filename'
-  | 'only_lab'
-  | 'only_mi';
+  | 'filename';
 
-export type GroupAlertKind =
-  | 'lab_corrupt_mi_healthy'
-  | 'lab_suspect_mi_healthy'
-  | 'possible_lab_thumbnail'
-  | 'both_healthy_exact'
-  | 'both_healthy_similar'
-  | 'both_issues'
-  | 'only_mi'
-  | 'only_lab';
-
-export type DecisionStatus =
+export type ReplacementStatus =
   | 'pending'
-  | 'replaced_lab'
-  | 'kept_lab'
-  | 'untouched'
-  | 'skipped'
-  | 'imported_to_lab'
-  | 'none';
-
-export type DecisionAction =
-  | 'replace_lab'
-  | 'keep_lab'
-  | 'untouched'
-  | 'skip';
+  | 'confirmed'
+  | 'discarded'
+  | 'replaced_on_disk';
 
 export interface ForensicFinding {
   code: string;
@@ -55,15 +32,10 @@ export interface ForensicFinding {
 }
 
 export interface RowProfileBin {
-  /** Normalized vertical position 0..1 */
   yRatio: number;
-  /** Mean luminance 0..255 */
   meanLuma: number;
-  /** Average row standard deviation (low = flat/solid band) */
   stdDev: number;
-  /** Average row saturation (low = neutral gray) */
   chroma: number;
-  /** Whether this vertical slice was flagged as flat/gray band */
   isFlatBand: boolean;
 }
 
@@ -79,6 +51,7 @@ export interface BandAnalysisResult {
 export interface PhotoFileRecord {
   id: string;
   origin: FolderOrigin;
+  sourceLabel: string;
   name: string;
   relativePath: string;
   size: number;
@@ -95,87 +68,42 @@ export interface PhotoFileRecord {
   findings: ForensicFinding[];
   bandAnalysis: BandAnalysisResult | null;
   sha256: string;
-  /** 64-bit hex string (16 hex chars) */
   dHash: string | null;
-  /** 64-bit hex string computed strictly on top 50% of image */
   dHashTop: string | null;
-  /** Compact preview data URL for table & fast inspection */
   thumbnailUrl: string | null;
-  /** Error message if file failed to read */
   readError?: string;
 }
 
-export interface ComparisonGroup {
+export interface ReplacementCandidate {
   id: string;
-  lab: PhotoFileRecord | null;
-  mi: PhotoFileRecord | null;
-  matchMethod: MatchMethod;
+  problemPhoto: PhotoFileRecord;
+  replacementPhoto: PhotoFileRecord;
+  backupSourceLabel: string;
+  matchMethod: ReplacementMatchMethod;
   hammingDistance: number | null;
-  alertKind: GroupAlertKind;
-  alertSummary: string;
-  requiresDecision: boolean;
-  decision: DecisionStatus;
-  decisionNote?: string;
-  resolvedAt?: string;
+  status: ReplacementStatus;
+  foundAt: string;
+  actionNote?: string;
 }
 
 export interface ScanConfig {
-  mode: OperationMode;
+  flatBandMinPercent: number;
   matchByFilename: boolean;
   maxDHashDistance: number;
   maxTopDHashDistance: number;
-  flatBandMinPercent: number;
-  thumbnailResolutionRatio: number;
-  thumbnailSizeRatio: number;
 }
 
 export interface ScanProgress {
-  phase:
-    | 'idle'
-    | 'listing'
-    | 'analyzing_lab'
-    | 'analyzing_mi'
-    | 'matching'
-    | 'done'
-    | 'cancelled'
-    | 'error';
+  phase: 'idle' | 'listing' | 'analyzing' | 'done' | 'cancelled' | 'error';
   message: string;
   current: number;
   total: number;
-  skippedQuarantineLab: number;
-  skippedQuarantineMi: number;
+  skippedQuarantine: number;
+  healthyCount: number;
+  suspectCount: number;
+  damagedCount: number;
+  matchesFoundLive: number;
   errorMessage?: string;
-}
-
-export interface AuditLogEntry {
-  id: string;
-  timestamp: string;
-  action:
-    | 'quarantine_lab'
-    | 'replace_lab'
-    | 'quarantine_mi'
-    | 'keep_lab'
-    | 'untouched'
-    | 'skip'
-    | 'import_mi_to_lab'
-    | 'scan_summary'
-    | 'error';
-  summary: string;
-  sourcePath?: string;
-  targetPath?: string;
-  bytes?: number;
-  status: 'ok' | 'error';
-}
-
-export interface LocalForensicOpinion {
-  recommendedAction: DecisionAction;
-  headline: string;
-  confidenceLabel: string;
-  reasons: string[];
-  labBytesPerMp: number | null;
-  miBytesPerMp: number | null;
-  resolutionRatio: number | null;
-  sizeRatio: number | null;
 }
 
 export interface FileEntryRef {
@@ -186,10 +114,11 @@ export interface FileEntryRef {
 }
 
 export interface DirectoryAdapter {
-  kind: 'native' | 'virtual';
+  kind: 'native' | 'browser_input' | 'virtual';
+  canWrite: boolean;
   label: string;
   listPhotoFiles(
-    skipTopDirs: string[],
+    skipDirs: string[],
     signal?: AbortSignal
   ): Promise<{ files: FileEntryRef[]; skippedQuarantineCount: number }>;
   readFileBuffer(relativePath: string): Promise<ArrayBuffer>;
@@ -200,9 +129,8 @@ export interface DirectoryAdapter {
   getFileSize(relativePath: string): Promise<number>;
 }
 
-export const QUARANTINE_LAB_DIR = '_cuarentena_LAB';
-export const QUARANTINE_MI_DIR = '_cuarentena_MI';
-export const IMPORT_FROM_MI_DIR = '_desde_MI';
+export const QUARANTINE_DIR = '_cuarentena';
+export const SKIP_QUARANTINE_DIRS = ['_cuarentena', '_cuarentena_LAB', '_cuarentena_MI'];
 
 export const SUPPORTED_IMAGE_EXTENSIONS = new Set([
   'jpg',

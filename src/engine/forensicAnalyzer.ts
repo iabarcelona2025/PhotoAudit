@@ -302,7 +302,7 @@ function checkRawMp4Structure(bytes: Uint8Array): { ok: boolean; detail: string;
  * Extracts the largest complete embedded JPEG stream (`FF D8 FF ... FF D9`)
  * inside a RAW TIFF or MP4/CR3 container.
  */
-function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | null {
+export function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | null {
   let bestStart = -1;
   let bestEnd = -1;
   let bestLen = 0;
@@ -597,6 +597,7 @@ function createThumbnailDataUrl(
 export async function analyzePhotoFile(
   entry: FileEntryRef,
   origin: FolderOrigin,
+  sourceLabel: string,
   buffer: ArrayBuffer,
   config: ScanConfig
 ): Promise<PhotoFileRecord> {
@@ -830,8 +831,9 @@ export async function analyzePhotoFile(
   }
 
   return {
-    id: `${origin}:${entry.relativePath}`,
+    id: `${origin}:${sourceLabel}:${entry.relativePath}`,
     origin,
+    sourceLabel,
     name: entry.name,
     relativePath: entry.relativePath,
     size: entry.size,

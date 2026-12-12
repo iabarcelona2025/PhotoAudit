@@ -1,0 +1,415 @@
+import { useMemo, useRef } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BellRing,
+  CheckCircle2,
+  FlaskConical,
+  FolderOpen,
+  HardDrive,
+  X,
+} from 'lucide-react';
+import {
+  formatBytes,
+  formatHealthLabel,
+  formatMatchMethodLabel,
+  formatResolutionCompact,
+  primaryErrorReason,
+} from '../engine/format';
+import { supportsDirectoryPicker } from '../engine/fsAdapter';
+import {
+  PhotoFileRecord,
+  ReplacementCandidate,
+  ScanConfig,
+  ScanProgress,
+} from '../engine/types';
+
+interface Step2BackupHunterViewProps {
+  primaryLabel: string | null;
+  problemPhotos: PhotoFileRecord[];
+  replacements: ReplacementCandidate[];
+  scannedBackupLabels: string[];
+  config: ScanConfig;
+  progress: ScanProgress;
+  errorBanner: string | null;
+  hasSimulationBackup: boolean;
+  onUpdateConfig: (patch: Partial<ScanConfig>) => void;
+  onSelectUniversalBackup: (files: FileList) => void;
+  onSelectNativeBackup: () => void;
+  onRunSimulationBackup: () => void;
+  onCancelScan: () => void;
+  onGoToStep1: () => void;
+  onInspectReplacement: (matchId: string) => void;
+  onOpenReplacementsView: () => void;
+}
+
+export function Step2BackupHunterView({
+  primaryLabel,
+  problemPhotos,
+  replacements,
+  scannedBackupLabels,
+  config,
+  progress,
+  errorBanner,
+  hasSimulationBackup,
+  onUpdateConfig,
+  onSelectUniversalBackup,
+  onSelectNativeBackup,
+  onRunSimulationBackup,
+  onCancelScan,
+  onGoToStep1,
+  onInspectReplacement,
+  onOpenReplacementsView,
+}: Step2BackupHunterViewProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeSupported = supportsDirectoryPicker();
+
+  const isScanning = progress.phase === 'listing' || progress.phase === 'analyzing';
+  const progressPct =
+    progress.total > 0 ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : 0;
+
+  const activeMatches = useMemo(
+    () => replacements.filter((r) => r.status !== 'discarded'),
+    [replacements]
+  );
+
+  const coveredProblemIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of activeMatches) {
+      set.add(r.problemPhoto.id);
+    }
+    return set;
+  }, [activeMatches]);
+
+  const uncoveredProblems = useMemo(
+    () => problemPhotos.filter((p) => !coveredProblemIds.has(p.id)),
+    [problemPhotos, coveredProblemIds]
+  );
+
+  if (problemPhotos.length === 0) {
+    return (
+      <div className="mx-auto max-w-[820px] px-4 py-14 text-center sm:px-6">
+        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
+          <HardDrive className="mx-auto h-9 w-9 text-[#5A6270] dark:text-[#9BA1AE]" />
+          <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+            Primero analiza una carpeta en el Paso 1
+          </h2>
+          <p className="text-sm text-[#5A6270] dark:text-[#9BA1AE]">
+            {primaryLabel
+              ? `No hay fotos con errores registradas en "${primaryLabel}", por lo que no hace falta buscar repuestos.`
+              : 'Para buscar repuestos en un segundo disco, primero escanea la carpeta principal y detecta qué ficheros tienen errores.'}
+          </p>
+          <button
+            type="button"
+            onClick={onGoToStep1}
+            className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+          >
+            Ir al Paso 1 · Analizar carpeta
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1320px] space-y-6 px-4 py-7 sm:px-6">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        webkitdirectory=""
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            onSelectUniversalBackup(files);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Step 2 Hero / Secondary Disk Connector */}
+      <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-6 dark:border-[#282B33] dark:bg-[#1A1C20]">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs font-medium text-[#2563EB] dark:text-[#60A5FA]">
+              Paso 2 · Segundo disco o copia de seguridad
+            </p>
+            <h1 className="text-2xl font-bold tracking-tight text-[#14171F] sm:text-3xl dark:text-[#F1F3F5]">
+              Buscar repuestos sanos en otro dispositivo
+            </h1>
+            <p className="text-sm leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
+              Conecta otro disco duro, pendrive o carpeta de respaldo. Mientras analizamos sus
+              fotos, te avisaremos en tiempo real en cuanto aparezca una copia{' '}
+              <strong className="text-[#14171F] dark:text-[#F1F3F5]">sana</strong> capaz de
+              sustituir alguna de las{' '}
+              <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
+                {problemPhotos.length}
+              </strong>{' '}
+              fotos con errores de{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
+                {primaryLabel ?? 'Dispositivo 1'}
+              </span>
+              . Puedes repetir este paso con varios discos consecutivos.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap lg:flex-col lg:items-stretch shrink-0">
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+            >
+              <FolderOpen className="h-4 w-4" />
+              {scannedBackupLabels.length > 0
+                ? 'Conectar otro disco / carpeta'
+                : 'Elegir segundo disco / carpeta'}
+            </button>
+
+            <div className="flex items-center gap-2">
+              {nativeSupported && (
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={onSelectNativeBackup}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#ECEFF4] disabled:opacity-50 dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  Picker nativo
+                </button>
+              )}
+
+              {hasSimulationBackup && (
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={onRunSimulationBackup}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#F6F7F9] disabled:opacity-50 dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#D5D9E2] dark:hover:bg-[#23262D]"
+                >
+                  <FlaskConical className="h-3.5 w-3.5" />
+                  Escanear Disco 2 simulado
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Matching options */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
+          <div className="flex flex-wrap items-center gap-6">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[#14171F] dark:text-[#F1F3F5]">
+              <input
+                type="checkbox"
+                checked={config.matchByFilename}
+                onChange={(e) => onUpdateConfig({ matchByFilename: e.target.checked })}
+                className="accent-[#2563EB]"
+              />
+              <span>Coincidir también por nombre de fichero (útil si el archivo roto no abre)</span>
+            </label>
+
+            <div className="flex items-center gap-2.5 text-[#5A6270] dark:text-[#9BA1AE]">
+              <label htmlFor="step2-dhash" className="font-medium text-[#14171F] dark:text-[#F1F3F5]">
+                Tolerancia visual dHash:
+              </label>
+              <input
+                id="step2-dhash"
+                type="range"
+                min={2}
+                max={18}
+                step={1}
+                value={config.maxDHashDistance}
+                onChange={(e) => onUpdateConfig({ maxDHashDistance: Number(e.target.value) })}
+                className="w-28 accent-[#2563EB]"
+              />
+              <span className="font-mono tabular-nums text-[#14171F] dark:text-[#F1F3F5]">
+                ≤ {config.maxDHashDistance} bits
+              </span>
+            </div>
+          </div>
+
+          {scannedBackupLabels.length > 0 && (
+            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+              Discos revisados:{' '}
+              <strong className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
+                {scannedBackupLabels.join(' · ')}
+              </strong>
+            </span>
+          )}
+        </div>
+      </section>
+
+      {errorBanner && (
+        <div className="flex items-start gap-3 rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/5 px-4 py-3 text-xs text-[#DC2626] dark:border-[#DC2626]/50 dark:bg-[#DC2626]/10 dark:text-[#FCA5A5]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>{errorBanner}</p>
+        </div>
+      )}
+
+      {/* Live Progress */}
+      {isScanning && (
+        <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                {progress.message}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                <span>
+                  {progress.current} / {progress.total} ({progressPct}%)
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{progress.healthyCount} sanas evaluadas</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                  {progress.matchesFoundLive} repuestos encontrados en este disco
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancelScan}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5]"
+            >
+              <X className="h-3.5 w-3.5" />
+              Cancelar
+            </button>
+          </div>
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5EC] dark:bg-[#262930]">
+            <div
+              className="h-full bg-[#2563EB] transition-all duration-150 dark:bg-[#3B82F6]"
+              style={{ width: `${Math.max(4, progressPct)}%` }}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Two-Column Live Status: Found Replacements Alerts vs Still Uncovered Problems */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left: Live Alerts of Found Healthy Replacements */}
+        <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E5EC] pb-3 dark:border-[#282B33]">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />
+              <h2 className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                Avisos de posibles repuestos sanos ({activeMatches.length})
+              </h2>
+            </div>
+
+            {activeMatches.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenReplacementsView}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+              >
+                Comparar todos lado a lado
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {activeMatches.length === 0 ? (
+            <p className="py-8 text-center text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              Cuando selecciones un segundo disco y aparezca una foto sana que coincida con alguna
+              foto dañada del Paso 1, te avisaremos aquí al instante.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#E2E5EC] dark:divide-[#262930]">
+              {activeMatches.map((m) => (
+                <li
+                  key={m.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="h-11 w-14 shrink-0 overflow-hidden rounded border border-[#E2E5EC] bg-[#181A1F] dark:border-[#2E323C]">
+                      {m.replacementPhoto.thumbnailUrl ? (
+                        <img
+                          src={m.replacementPhoto.thumbnailUrl}
+                          alt={m.replacementPhoto.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : null}
+                    </div>
+                    <div className="min-w-0 space-y-0.5 text-xs">
+                      <p className="truncate font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                        Posible repuesto para{' '}
+                        <span className="font-mono">{m.problemPhoto.name}</span>
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                        [{m.backupSourceLabel}] {m.replacementPhoto.relativePath}
+                      </p>
+                      <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                        <span className="font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                          Sana
+                        </span>
+                        {' · '}
+                        {formatMatchMethodLabel(m.matchMethod)}
+                        {m.hammingDistance !== null ? ` (Δ ${m.hammingDistance})` : ''}
+                        {' · '}
+                        {formatResolutionCompact(
+                          m.replacementPhoto.width,
+                          m.replacementPhoto.height
+                        )}{' '}
+                        · {formatBytes(m.replacementPhoto.size)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onInspectReplacement(m.id)}
+                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                  >
+                    Comparar
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Right: Remaining Uncovered Problem Photos */}
+        <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#E2E5EC] pb-3 dark:border-[#282B33]">
+            <h2 className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+              Errores aún sin repuesto ({uncoveredProblems.length} / {problemPhotos.length})
+            </h2>
+          </div>
+
+          {uncoveredProblems.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-[#16A34A] dark:text-[#4ADE80]">
+              <CheckCircle2 className="h-6 w-6" />
+              <p className="font-semibold">
+                ¡Todas las fotos con errores ya tienen al menos un repuesto sano candidato!
+              </p>
+            </div>
+          ) : (
+            <ul className="max-h-[420px] divide-y divide-[#E2E5EC] overflow-y-auto dark:divide-[#262930]">
+              {uncoveredProblems.map((p) => (
+                <li key={p.id} className="py-2.5 text-xs">
+                  <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
+                    {p.relativePath}
+                  </p>
+                  <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <span
+                      className={
+                        p.health === 'dañada'
+                          ? 'font-semibold text-[#DC2626] dark:text-[#F87171]'
+                          : 'font-semibold text-[#D97706] dark:text-[#FBBF24]'
+                      }
+                    >
+                      {formatHealthLabel(p.health)}
+                    </span>
+                    {' · '}
+                    {primaryErrorReason(p.findings)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

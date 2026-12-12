@@ -1,8 +1,7 @@
 import {
-  DecisionStatus,
-  GroupAlertKind,
   HealthStatus,
-  MatchMethod,
+  ReplacementMatchMethod,
+  ReplacementStatus,
 } from './types';
 
 export function formatBytes(bytes: number): string {
@@ -38,72 +37,36 @@ export function formatHealthLabel(health: HealthStatus): string {
   }
 }
 
-export function formatMatchMethodLabel(method: MatchMethod): string {
+export function formatMatchMethodLabel(method: ReplacementMatchMethod): string {
   switch (method) {
     case 'sha256':
       return 'SHA-256 exacto';
     case 'dhash':
-      return 'dHash visual';
+      return 'Similitud visual (dHash)';
     case 'dhash_top':
-      return 'dHash mitad superior + dim.';
+      return 'Mitad superior + mismas dim.';
     case 'filename':
       return 'Nombre de archivo';
-    case 'only_lab':
-      return 'Solo en LAB';
-    case 'only_mi':
-      return 'Solo en MI';
   }
 }
 
-export function formatAlertLabel(kind: GroupAlertKind): string {
-  switch (kind) {
-    case 'lab_corrupt_mi_healthy':
-      return 'LAB dañada · MI sana';
-    case 'lab_suspect_mi_healthy':
-      return 'LAB sospechosa · MI sana';
-    case 'possible_lab_thumbnail':
-      return 'Posible miniatura en LAB';
-    case 'both_healthy_exact':
-      return 'Idénticas y sanas';
-    case 'both_healthy_similar':
-      return 'Similares y sanas';
-    case 'both_issues':
-      return 'Incidencias en copia';
-    case 'only_mi':
-      return 'Solo en MI';
-    case 'only_lab':
-      return 'Solo en LAB';
-  }
-}
-
-export function formatDecisionLabel(decision: DecisionStatus): string {
-  switch (decision) {
+export function formatReplacementStatus(status: ReplacementStatus): string {
+  switch (status) {
     case 'pending':
-      return 'Pendiente';
-    case 'replaced_lab':
-      return 'LAB sustituida con MI';
-    case 'kept_lab':
-      return 'LAB mantenida';
-    case 'untouched':
-      return 'Sin tocar';
-    case 'skipped':
-      return 'Saltada';
-    case 'imported_to_lab':
-      return 'Traída a LAB/_desde_MI';
-    case 'none':
-      return 'Sin acción requerida';
+      return 'Pendiente de confirmar';
+    case 'confirmed':
+      return 'Repuesto confirmado';
+    case 'discarded':
+      return 'Descartado';
+    case 'replaced_on_disk':
+      return 'Sustituido en disco';
   }
 }
 
-export function formatTimeShort(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString('es-ES', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
+export function primaryErrorReason(findings: Array<{ severity: string; label: string }>): string {
+  const err = findings.find((f) => f.severity === 'error');
+  if (err) return err.label;
+  const warn = findings.find((f) => f.severity === 'warning');
+  if (warn) return warn.label;
+  return 'Sin errores detectados';
 }

@@ -1,10 +1,14 @@
 import {
-  formatAlertLabel,
-  formatDecisionLabel,
   formatHealthLabel,
   formatMatchMethodLabel,
+  formatReplacementStatus,
+  primaryErrorReason,
 } from './format';
-import { AuditLogEntry, ComparisonGroup, PhotoFileRecord } from './types';
+import {
+  PhotoFileRecord,
+  QUARANTINE_DIR,
+  ReplacementCandidate,
+} from './types';
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -14,134 +18,51 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return str;
 }
 
-export function buildComparisonCsv(groups: ComparisonGroup[]): string {
-  const headers = [
-    'ID_Grupo',
-    'Alerta',
-    'Metodo_Coincidencia',
-    'Distancia_dHash',
-    'Decision',
-    'Nota_Decision',
-    'LAB_Ruta',
-    'LAB_Estado',
-    'LAB_Formato',
-    'LAB_Resolucion',
-    'LAB_Bytes',
-    'LAB_Banda_Gris_Pct',
-    'LAB_Hallazgos',
-    'LAB_SHA256',
-    'MI_Ruta',
-    'MI_Estado',
-    'MI_Formato',
-    'MI_Resolucion',
-    'MI_Bytes',
-    'MI_Banda_Gris_Pct',
-    'MI_Hallazgos',
-    'MI_SHA256',
-  ];
+export type ProblemListFormat = 'names' | 'paths' | 'paths_with_reason';
 
-  const rows = groups.map((g) => {
-    const labFindings = g.lab
-      ? g.lab.findings.map((f) => f.label).join(' | ')
-      : '';
-    const miFindings = g.mi
-      ? g.mi.findings.map((f) => f.label).join(' | ')
-      : '';
-
-    return [
-      g.id,
-      formatAlertLabel(g.alertKind),
-      formatMatchMethodLabel(g.matchMethod),
-      g.hammingDistance ?? '',
-      formatDecisionLabel(g.decision),
-      g.decisionNote ?? '',
-      g.lab?.relativePath ?? '',
-      g.lab ? formatHealthLabel(g.lab.health) : '',
-      g.lab?.format ?? '',
-      g.lab && g.lab.width > 0 ? `${g.lab.width}x${g.lab.height}` : '',
-      g.lab?.size ?? '',
-      g.lab?.bandAnalysis ? `${g.lab.bandAnalysis.largestContiguousPercent}%` : '',
-      labFindings,
-      g.lab?.sha256 ?? '',
-      g.mi?.relativePath ?? '',
-      g.mi ? formatHealthLabel(g.mi.health) : '',
-      g.mi?.format ?? '',
-      g.mi && g.mi.width > 0 ? `${g.mi.width}x${g.mi.height}` : '',
-      g.mi?.size ?? '',
-      g.mi?.bandAnalysis ? `${g.mi.bandAnalysis.largestContiguousPercent}%` : '',
-      miFindings,
-      g.mi?.sha256 ?? '',
-    ]
-      .map(escapeCsvCell)
-      .join(',');
-  });
-
-  // Prefix UTF-8 BOM so Spanish characters open cleanly in Microsoft Excel
-  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+export function buildProblemListText(
+  photos: PhotoFileRecord[],
+  format: ProblemListFormat
+): string {
+  return photos
+    .map((p) => {
+      if (format === 'names') return p.name;
+      if (format === 'paths') return p.relativePath;
+      return `${p.relativePath} — [${formatHealthLabel(p.health)}] ${primaryErrorReason(p.findings)}`;
+    })
+    .join('\n');
 }
 
-export function buildAuditLogCsv(logs: AuditLogEntry[]): string {
+export function buildPhotosCsv(photos: PhotoFileRecord[]): string {
   const headers = [
-    'ID',
-    'Fecha_Hora',
-    'Accion',
     'Estado',
-    'Resumen',
-    'Origen',
-    'Destino',
-    'Bytes',
-  ];
-
-  const rows = logs.map((l) =>
-    [
-      l.id,
-      l.timestamp,
-      l.action,
-      l.status,
-      l.summary,
-      l.sourcePath ?? '',
-      l.targetPath ?? '',
-      l.bytes ?? '',
-    ]
-      .map(escapeCsvCell)
-      .join(',')
-  );
-
-  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-}
-
-export function buildSingleFolderCsv(records: PhotoFileRecord[]): string {
-  const headers = [
     'Nombre',
     'Ruta_Relativa',
-    'Estado',
     'Formato',
-    'Decodifica',
-    'Marcador_EOF_OK',
-    'Contenedor_RAW_OK',
-    'Preview_Embebido',
     'Resolucion',
     'Bytes',
+    'Decodifica',
+    'Fin_Archivo_OK',
     'Banda_Gris_Pct',
-    'Hallazgos',
+    'Motivo_Principal',
+    'Todos_Hallazgos',
     'SHA256',
   ];
 
-  const rows = records.map((r) =>
+  const rows = photos.map((p) =>
     [
-      r.name,
-      r.relativePath,
-      formatHealthLabel(r.health),
-      r.format,
-      r.decodesOk ? 'Sí' : 'No',
-      r.eofMarkerOk === null ? '' : r.eofMarkerOk ? 'Sí' : 'No',
-      r.rawContainerOk === null ? '' : r.rawContainerOk ? 'Sí' : 'No',
-      r.embeddedPreviewFound === null ? '' : r.embeddedPreviewFound ? 'Sí' : 'No',
-      r.width > 0 ? `${r.width}x${r.height}` : '',
-      r.size,
-      r.bandAnalysis ? `${r.bandAnalysis.largestContiguousPercent}%` : '',
-      r.findings.map((f) => `${f.label}: ${f.detail}`).join(' | '),
-      r.sha256,
+      formatHealthLabel(p.health),
+      p.name,
+      p.relativePath,
+      p.format,
+      p.width > 0 ? `${p.width}x${p.height}` : '',
+      p.size,
+      p.decodesOk ? 'SI' : 'NO',
+      p.eofMarkerOk === null ? '' : p.eofMarkerOk ? 'SI' : 'NO',
+      p.bandAnalysis ? `${p.bandAnalysis.largestContiguousPercent}%` : '',
+      primaryErrorReason(p.findings),
+      p.findings.map((f) => f.label).join(' | '),
+      p.sha256,
     ]
       .map(escapeCsvCell)
       .join(',')
@@ -150,20 +71,112 @@ export function buildSingleFolderCsv(records: PhotoFileRecord[]): string {
   return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
 }
 
-export function triggerCsvDownload(csvContent: string, filename: string): void {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export function buildReplacementsCsv(matches: ReplacementCandidate[]): string {
+  const headers = [
+    'Estado_Repuesto',
+    'Metodo_Coincidencia',
+    'Distancia_dHash',
+    'Dispositivo_1_Ruta_Con_Error',
+    'Dispositivo_1_Estado',
+    'Dispositivo_1_Motivo',
+    'Dispositivo_1_Resolucion',
+    'Dispositivo_1_Bytes',
+    'Dispositivo_2_Origen',
+    'Dispositivo_2_Ruta_Sana',
+    'Dispositivo_2_Resolucion',
+    'Dispositivo_2_Bytes',
+  ];
+
+  const rows = matches.map((m) =>
+    [
+      formatReplacementStatus(m.status),
+      formatMatchMethodLabel(m.matchMethod),
+      m.hammingDistance ?? '',
+      m.problemPhoto.relativePath,
+      formatHealthLabel(m.problemPhoto.health),
+      primaryErrorReason(m.problemPhoto.findings),
+      m.problemPhoto.width > 0 ? `${m.problemPhoto.width}x${m.problemPhoto.height}` : '',
+      m.problemPhoto.size,
+      m.backupSourceLabel,
+      m.replacementPhoto.relativePath,
+      m.replacementPhoto.width > 0
+        ? `${m.replacementPhoto.width}x${m.replacementPhoto.height}`
+        : '',
+      m.replacementPhoto.size,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
 }
 
-export function triggerTextDownload(textContent: string, filename: string): void {
-  const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8;' });
+export function buildReplacementsListText(matches: ReplacementCandidate[]): string {
+  return matches
+    .map(
+      (m) =>
+        `${m.problemPhoto.relativePath}  <--  [${m.backupSourceLabel}] ${m.replacementPhoto.relativePath}`
+    )
+    .join('\n');
+}
+
+function shellSingleQuote(str: string): string {
+  return `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Generates a safe, zero-delete macOS/Linux bash script that:
+ * 1. Moves each damaged file from PRIMARY into PRIMARY/_cuarentena/
+ * 2. Copies the healthy replacement file from BACKUP into PRIMARY
+ */
+export function buildSafeReplacementShellScript(
+  matches: ReplacementCandidate[],
+  primaryLabel: string,
+  backupLabel: string
+): string {
+  const lines: string[] = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    '',
+    '# Script generado por PhotoAudit (100 % local, sin borrados)',
+    '# 1) Respalda cada foto dañada en <CARPETA_PRINCIPAL>/_cuarentena/',
+    '# 2) Copia la foto sana desde <CARPETA_RESPALDO> en su lugar',
+    '',
+    `# Ajusta estas dos rutas absolutas antes de ejecutar (ej. /Volumes/Disco1/${primaryLabel}):`,
+    `CARPETA_PRINCIPAL=${shellSingleQuote(`/RUTA/A/${primaryLabel}`)}`,
+    `CARPETA_RESPALDO=${shellSingleQuote(`/RUTA/A/${backupLabel}`)}`,
+    '',
+    'if [ ! -d "$CARPETA_PRINCIPAL" ] || [ ! -d "$CARPETA_RESPALDO" ]; then',
+    '  echo "Edita CARPETA_PRINCIPAL y CARPETA_RESPALDO con tus rutas reales antes de ejecutar."',
+    '  exit 1',
+    'fi',
+    '',
+  ];
+
+  for (const m of matches) {
+    const badRel = m.problemPhoto.relativePath;
+    const goodRel = m.replacementPhoto.relativePath;
+    lines.push(`# ${m.problemPhoto.name} (${primaryErrorReason(m.problemPhoto.findings)})`);
+    lines.push(`mkdir -p "$CARPETA_PRINCIPAL/${QUARANTINE_DIR}/$(dirname ${shellSingleQuote(badRel)})"`);
+    lines.push(
+      `mv -n "$CARPETA_PRINCIPAL/"${shellSingleQuote(badRel)} "$CARPETA_PRINCIPAL/${QUARANTINE_DIR}/"${shellSingleQuote(badRel)}`
+    );
+    lines.push(
+      `cp -p "$CARPETA_RESPALDO/"${shellSingleQuote(goodRel)} "$CARPETA_PRINCIPAL/"${shellSingleQuote(badRel)}`
+    );
+    lines.push('');
+  }
+
+  lines.push('echo "Proceso completado. Todos los originales dañados quedaron respaldados en _cuarentena/."');
+  return lines.join('\n');
+}
+
+export function triggerTextDownload(
+  content: string,
+  filename: string,
+  mimeType = 'text/plain;charset=utf-8;'
+): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ClipboardPaste,
   Copy,
   Download,
   Eye,
@@ -223,11 +224,25 @@ export function Step1AnalyzerView({
     if (subset.length === 0) return;
     const stamp = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      buildPhotosCsv(subset),
+      buildPhotosCsv(subset, rootPath, sourceLabel),
       `auditoria_fotos_${suffix}_${stamp}.csv`,
       'text/csv;charset=utf-8;'
     );
     onToast(`Informe CSV exportado (${subset.length} filas).`);
+  };
+
+  const handlePasteRootPath = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        onToast('El portapapeles está vacío. En Finder pulsa ⌥⌘C sobre la carpeta.');
+        return;
+      }
+      onChangeRootPath(text);
+      onToast('Ruta completa aplicada.');
+    } catch {
+      onToast('No se pudo leer el portapapeles; pega la ruta con ⌘V en el campo.');
+    }
   };
 
   const nativeSupported = supportsDirectoryPicker();
@@ -350,21 +365,31 @@ export function Step1AnalyzerView({
               </button>
             </div>
 
-            <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-3 dark:border-[#3B82F6]/20">
+            <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-2 dark:border-[#3B82F6]/20">
               <label
                 htmlFor="step1-root-path"
                 className="shrink-0 text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
               >
-                Ruta desde la raíz del sistema (opcional):
+                Ruta completa del disco (el navegador oculta /Volumes/ o /Users/):
               </label>
-              <input
-                id="step1-root-path"
-                type="text"
-                value={rootPath}
-                onChange={(e) => onChangeRootPath(e.target.value)}
-                placeholder={`Pega la ruta completa (en Mac: ⌥⌘C en Finder), ej. /Volumes/MiDisco/Fotos/${sourceLabel}`}
-                className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
-              />
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <input
+                  id="step1-root-path"
+                  type="text"
+                  value={rootPath}
+                  onChange={(e) => onChangeRootPath(e.target.value)}
+                  placeholder={`En Mac: pulsa ⌥⌘C en Finder y pega aquí (ej. /Volumes/MiDisco/Fotos/${sourceLabel})`}
+                  className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handlePasteRootPath()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#F6F7F9] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  Pegar ruta
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -904,19 +929,30 @@ export function Step1AnalyzerView({
                           </button>
                         </td>
 
-                        <td className="max-w-[260px] px-3 py-2.5">
-                          <p
-                            className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]"
-                            title={p.relativePath}
-                          >
-                            {p.name}
-                          </p>
-                          <p
-                            className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]"
-                            title={p.relativePath}
-                          >
-                            {p.relativePath} · {p.format}
-                          </p>
+                        <td className="max-w-[300px] px-3 py-2.5">
+                          {(() => {
+                            const fullItemPath = composeFullFilePath(
+                              rootPath,
+                              sourceLabel ?? p.sourceLabel,
+                              p.relativePath
+                            );
+                            return (
+                              <>
+                                <p
+                                  className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]"
+                                  title={fullItemPath}
+                                >
+                                  {p.name}
+                                </p>
+                                <p
+                                  className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]"
+                                  title={fullItemPath}
+                                >
+                                  {fullItemPath} · {p.format}
+                                </p>
+                              </>
+                            );
+                          })()}
                         </td>
 
                         <td className="px-3 py-2.5 whitespace-nowrap">
@@ -972,8 +1008,12 @@ export function Step1AnalyzerView({
           >
             <div className="flex items-center justify-between gap-4 border-b border-[#E2E5EC] px-5 py-3.5 dark:border-[#282B33]">
               <div className="min-w-0">
-                <p className="truncate font-mono text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
-                  {inspectedPhoto.relativePath}
+                <p className="break-all font-mono text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  {composeFullFilePath(
+                    rootPath,
+                    sourceLabel ?? inspectedPhoto.sourceLabel,
+                    inspectedPhoto.relativePath
+                  )}
                 </p>
                 <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">
                   <span className={`font-semibold ${healthColor(inspectedPhoto.health)}`}>

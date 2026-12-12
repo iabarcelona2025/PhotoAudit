@@ -39,11 +39,15 @@ export function buildProblemListText(
     .join('\n');
 }
 
-export function buildPhotosCsv(photos: PhotoFileRecord[]): string {
+export function buildPhotosCsv(
+  photos: PhotoFileRecord[],
+  rootPath = '',
+  folderLabel: string | null = null
+): string {
   const headers = [
     'Estado',
     'Nombre',
-    'Ruta_Relativa',
+    'Ruta_Completa',
     'Formato',
     'Resolucion',
     'Bytes',
@@ -59,7 +63,7 @@ export function buildPhotosCsv(photos: PhotoFileRecord[]): string {
     [
       formatHealthLabel(p.health),
       p.name,
-      p.relativePath,
+      composeFullFilePath(rootPath, folderLabel ?? p.sourceLabel, p.relativePath),
       p.format,
       p.width > 0 ? `${p.width}x${p.height}` : '',
       p.size,

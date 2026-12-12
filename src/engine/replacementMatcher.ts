@@ -151,30 +151,34 @@ async function resolveUniquePath(
 export async function executeSafeReplacementOnDisk(
   match: ReplacementCandidate,
   primaryAdapter: DirectoryAdapter,
-  backupAdapter: DirectoryAdapter
+  backupAdapter: DirectoryAdapter,
+  keepQuarantineBackup = true
 ): Promise<string> {
   if (!primaryAdapter.canWrite) {
     throw new Error(
-      'La carpeta principal se abrió en modo solo lectura. Usa el script .sh descargable o abre las carpetas con el picker nativo.'
+      'La carpeta principal se abrió en modo solo lectura. Usa el diálogo de guardado, el comando de Terminal o abre la carpeta con permisos de escritura.'
     );
   }
 
   const badPath = match.problemPhoto.relativePath;
   const goodPath = match.replacementPhoto.relativePath;
+  let quarantineTarget: string | null = null;
 
-  // Step 1: Backup damaged file into _cuarentena/ and verify
-  const badBuf = await primaryAdapter.readFileBuffer(badPath);
-  const quarantineTarget = await resolveUniquePath(
-    primaryAdapter,
-    joinSafePath(QUARANTINE_DIR, badPath)
-  );
-  await primaryAdapter.writeFileBuffer(quarantineTarget, badBuf);
-  const verifiedQ = await primaryAdapter.getFileSize(quarantineTarget);
-  if (verifiedQ !== badBuf.byteLength) {
-    throw new Error('Falló la verificación del respaldo en cuarentena. Operación cancelada.');
+  // Step 1 (optional, ON by default): Backup damaged file into _cuarentena/ and verify
+  if (keepQuarantineBackup) {
+    const badBuf = await primaryAdapter.readFileBuffer(badPath);
+    quarantineTarget = await resolveUniquePath(
+      primaryAdapter,
+      joinSafePath(QUARANTINE_DIR, badPath)
+    );
+    await primaryAdapter.writeFileBuffer(quarantineTarget, badBuf);
+    const verifiedQ = await primaryAdapter.getFileSize(quarantineTarget);
+    if (verifiedQ !== badBuf.byteLength) {
+      throw new Error('Falló la verificación del respaldo en cuarentena. Operación cancelada.');
+    }
   }
 
-  // Step 2: Write healthy replacement into primary folder
+  // Step 2: Write healthy replacement into primary folder replacing the damaged file
   const goodBuf = await backupAdapter.readFileBuffer(goodPath);
   const badExt = getExtension(match.problemPhoto.name);
   const goodExt = getExtension(match.replacementPhoto.name);
@@ -191,7 +195,9 @@ export async function executeSafeReplacementOnDisk(
   const verifiedNew = await primaryAdapter.getFileSize(finalTarget);
   if (verifiedNew !== goodBuf.byteLength) {
     throw new Error(
-      `Falló la verificación al copiar el repuesto. El original sigue intacto en ${quarantineTarget}.`
+      quarantineTarget
+        ? `Falló la verificación al copiar el repuesto. El original sigue intacto en ${quarantineTarget}.`
+        : 'Falló la verificación al copiar el repuesto en destino.'
     );
   }
 
@@ -199,5 +205,7 @@ export async function executeSafeReplacementOnDisk(
     await primaryAdapter.deleteFile(badPath);
   }
 
-  return `Original respaldado en ${QUARANTINE_DIR}/${badPath} · sustituido por copia sana de ${match.backupSourceLabel}`;
+  return quarantineTarget
+    ? `Copiada y sustituida (respaldo en ${quarantineTarget})`
+    : `Copiada y sustituida directamente en ${finalTarget}`;
 }

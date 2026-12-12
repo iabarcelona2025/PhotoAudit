@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Check,
   Columns2,
   Copy,
   Download,
   FileWarning,
+  FolderOutput,
   HardDriveDownload,
   Maximize2,
   Minimize2,
@@ -23,12 +25,14 @@ import {
 } from '../engine/csvExport';
 import { extractLargestEmbeddedJpeg } from '../engine/forensicAnalyzer';
 import {
+  composeDisplayFolderPath,
   formatBytes,
   formatHealthLabel,
   formatMatchMethodLabel,
   formatReplacementStatus,
   formatResolution,
 } from '../engine/format';
+import { getExtension, supportsDirectoryPicker } from '../engine/fsAdapter';
 import {
   DirectoryAdapter,
   PhotoFileRecord,
@@ -41,15 +45,76 @@ interface ReplacementsStudioViewProps {
   primaryLabel: string | null;
   primaryAdapter: DirectoryAdapter | null;
   backupAdaptersByLabel: Record<string, DirectoryAdapter>;
+  backupRootPaths: Record<string, string>;
   replacements: ReplacementCandidate[];
   activeMatchId: string | null;
   busyMatchId: string | null;
   onSelectMatch: (id: string) => void;
   onConfirmMatch: (id: string) => void;
   onDiscardMatch: (id: string) => void;
-  onReplaceOnDisk: (match: ReplacementCandidate) => Promise<void>;
+  onReplaceOnDisk: (match: ReplacementCandidate, keepQuarantineBackup?: boolean) => Promise<void>;
+  onMarkReplacedManually: (id: string, note: string) => void;
+  onConnectWritablePrimary: () => Promise<void>;
   onGoToStep2: () => void;
   onToast: (msg: string) => void;
+}
+
+interface SaveFilePickerWindow extends Window {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+  }) => Promise<{
+    createWritable(): Promise<{
+      write(data: Blob): Promise<void>;
+      close(): Promise<void>;
+    }>;
+  }>;
+}
+
+function shellQuote(val: string): string {
+  return `'${val.replace(/'/g, `'\\''`)}'`;
+}
+
+function resolveTargetFilename(match: ReplacementCandidate): string {
+  const badName = match.problemPhoto.name;
+  const badExt = getExtension(badName);
+  const goodExt = getExtension(match.replacementPhoto.name);
+  if (goodExt && badExt && badExt !== goodExt) {
+    const dot = badName.lastIndexOf('.');
+    return `${dot > 0 ? badName.slice(0, dot) : badName}.${goodExt}`;
+  }
+  return badName;
+}
+
+function buildSingleCopyReplaceCommand(
+  match: ReplacementCandidate,
+  primaryLabel: string | null,
+  backupRootPaths: Record<string, string>,
+  keepQuarantine: boolean
+): string {
+  const cleanPrimaryRoot = (primaryLabel ?? 'CARPETA_PRINCIPAL').replace(/\/+$/, '');
+  const primaryBase = cleanPrimaryRoot.startsWith('/')
+    ? cleanPrimaryRoot
+    : `/RUTA/A/${cleanPrimaryRoot.replace(/^\/+/, '')}`;
+
+  const backupPrefix = backupRootPaths[match.backupSourceLabel] ?? '';
+  const composedBackup = composeDisplayFolderPath(backupPrefix, match.backupSourceLabel).replace(
+    /\/+$/,
+    ''
+  );
+  const backupBase = composedBackup.startsWith('/') && backupPrefix.trim()
+    ? composedBackup
+    : `/RUTA/A/${match.backupSourceLabel}`;
+
+  const srcFile = `${backupBase}/${match.replacementPhoto.relativePath}`;
+  const badRel = match.problemPhoto.relativePath;
+  const destFile = `${primaryBase}/${badRel}`;
+
+  if (keepQuarantine) {
+    const qFile = `${primaryBase}/${QUARANTINE_DIR}/${badRel}`;
+    const qDir = qFile.slice(0, qFile.lastIndexOf('/'));
+    return `mkdir -p ${shellQuote(qDir)} && mv -n ${shellQuote(destFile)} ${shellQuote(qFile)} && cp -p ${shellQuote(srcFile)} ${shellQuote(destFile)}`;
+  }
+  return `cp -pf ${shellQuote(srcFile)} ${shellQuote(destFile)}`;
 }
 
 async function loadFullPreviewUrl(
@@ -58,7 +123,11 @@ async function loadFullPreviewUrl(
 ): Promise<string | null> {
   if (!adapter) return record.thumbnailUrl;
   try {
-    if (record.format === 'RAW-TIFF' || record.format === 'RAW-MP4') {
+    if (
+      record.format === 'RAW-TIFF' ||
+      record.format === 'RAW-MP4' ||
+      record.format === 'RAW-RAF'
+    ) {
       const buf = await adapter.readFileBuffer(record.relativePath);
       const embedded = extractLargestEmbeddedJpeg(new Uint8Array(buf));
       if (embedded) {
@@ -77,6 +146,7 @@ export function ReplacementsStudioView({
   primaryLabel,
   primaryAdapter,
   backupAdaptersByLabel,
+  backupRootPaths,
   replacements,
   activeMatchId,
   busyMatchId,
@@ -84,6 +154,8 @@ export function ReplacementsStudioView({
   onConfirmMatch,
   onDiscardMatch,
   onReplaceOnDisk,
+  onMarkReplacedManually,
+  onConnectWritablePrimary,
   onGoToStep2,
   onToast,
 }: ReplacementsStudioViewProps) {
@@ -91,6 +163,10 @@ export function ReplacementsStudioView({
   const [zoom100, setZoom100] = useState(false);
   const [curtainPos, setCurtainPos] = useState(50);
   const [showDiscarded, setShowDiscarded] = useState(false);
+  const [keepQuarantineBackup, setKeepQuarantineBackup] = useState(true);
+  const [showReplacePanel, setShowReplacePanel] = useState(false);
+  const [savingCopy, setSavingCopy] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [primaryUrl, setPrimaryUrl] = useState<string | null>(null);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
 
@@ -192,13 +268,77 @@ export function ReplacementsStudioView({
   const handleDownloadShellScript = () => {
     if (exportableMatches.length === 0) return;
     const stamp = new Date().toISOString().slice(0, 10);
+    const firstBackup = exportableMatches[0]?.backupSourceLabel ?? 'Disco_Respaldo';
+    const backupPrefix = backupRootPaths[firstBackup] ?? '';
+    const backupDisplay = backupPrefix.trim()
+      ? composeDisplayFolderPath(backupPrefix, firstBackup)
+      : firstBackup;
     const script = buildSafeReplacementShellScript(
       exportableMatches,
       primaryLabel ?? 'Disco_Principal',
-      exportableMatches[0]?.backupSourceLabel ?? 'Disco_Respaldo'
+      backupDisplay
     );
     triggerTextDownload(script + '\n', `sustituir_con_cuarentena_${stamp}.sh`);
     onToast('Script seguro .sh descargado (mueve originales a _cuarentena/ antes de copiar).');
+  };
+
+  const handleSaveGoodCopyToReplaceBad = async (match: ReplacementCandidate) => {
+    const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
+    if (!backupAdapter) {
+      onToast('No se pudo leer el archivo del segundo dispositivo; vuelve a seleccionarlo en el Paso 2.');
+      return;
+    }
+    const targetFilename = resolveTargetFilename(match);
+    setSavingCopy(true);
+    try {
+      const goodBlob = await backupAdapter.readFileBlob(match.replacementPhoto.relativePath);
+      const savePicker = (window as SaveFilePickerWindow).showSaveFilePicker;
+      if (typeof savePicker === 'function') {
+        try {
+          const handle = await savePicker({ suggestedName: targetFilename });
+          const writable = await handle.createWritable();
+          await writable.write(goodBlob);
+          await writable.close();
+          onMarkReplacedManually(
+            match.id,
+            `Copia buena guardada como ${targetFilename}`
+          );
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          // Fall through to standard download if picker fails
+        }
+      }
+
+      const url = URL.createObjectURL(goodBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = targetFilename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onToast(
+        `Descargada copia buena como "${targetFilename}". Muévela a la carpeta de la mala para sustituirla.`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Error al preparar la copia de la foto buena.'
+      );
+    } finally {
+      setSavingCopy(false);
+    }
+  };
+
+  const handleCopySingleCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      onToast('Comando de copia y sustitución copiado para Terminal.');
+      window.setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      onToast('No se pudo copiar al portapapeles.');
+    }
   };
 
   if (replacements.length === 0) {
@@ -466,46 +606,170 @@ export function ReplacementsStudioView({
               )}
 
               {/* Decision bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={busyMatchId === activeMatch.id}
-                    onClick={() => onConfirmMatch(activeMatch.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Confirmar como repuesto válido
-                  </button>
+              <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {activeMatch.status !== 'replaced_on_disk' && (
+                      <button
+                        type="button"
+                        disabled={busyMatchId === activeMatch.id}
+                        onClick={() => {
+                          if (canWriteDirect) {
+                            void onReplaceOnDisk(activeMatch, keepQuarantineBackup);
+                          } else {
+                            setShowReplacePanel((open) => !open);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D] disabled:opacity-50"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                        {busyMatchId === activeMatch.id
+                          ? 'Copiando y sustituyendo…'
+                          : 'Copiar foto buena y sustituir la mala'}
+                      </button>
+                    )}
 
-                  {canWriteDirect && activeMatch.status !== 'replaced_on_disk' && (
                     <button
                       type="button"
                       disabled={busyMatchId === activeMatch.id}
-                      onClick={() => void onReplaceOnDisk(activeMatch)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#16A34A]/50 bg-[#16A34A]/10 px-4 py-2 text-xs font-semibold text-[#16A34A] hover:bg-[#16A34A]/15 disabled:opacity-50 dark:text-[#4ADE80]"
+                      onClick={() => onConfirmMatch(activeMatch.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
                     >
-                      <HardDriveDownload className="h-3.5 w-3.5" />
-                      Sustituir en disco (respaldo en {QUARANTINE_DIR}/)
+                      <Check className="h-3.5 w-3.5" />
+                      Confirmar como repuesto
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    disabled={busyMatchId === activeMatch.id}
-                    onClick={() => onDiscardMatch(activeMatch.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    Descartar coincidencia
-                  </button>
+                    <button
+                      type="button"
+                      disabled={busyMatchId === activeMatch.id}
+                      onClick={() => onDiscardMatch(activeMatch.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Descartar
+                    </button>
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                    <input
+                      type="checkbox"
+                      checked={keepQuarantineBackup}
+                      onChange={(e) => setKeepQuarantineBackup(e.target.checked)}
+                      className="accent-[#2563EB]"
+                    />
+                    <span>Guardar respaldo de la mala en {QUARANTINE_DIR}/</span>
+                  </label>
                 </div>
 
                 {activeMatch.actionNote && (
-                  <span className="font-mono text-[11px] text-[#16A34A] dark:text-[#4ADE80]">
-                    {activeMatch.actionNote}
-                  </span>
+                  <p className="font-mono text-[11px] text-[#16A34A] dark:text-[#4ADE80]">
+                    ✓ {activeMatch.actionNote}
+                  </p>
                 )}
+
+                {/* Copy & Replace Assistant Panel (when opened in browser read-only mode) */}
+                {!canWriteDirect && showReplacePanel && activeMatch.status !== 'replaced_on_disk' && (() => {
+                  const targetName = resolveTargetFilename(activeMatch);
+                  const singleCmd = buildSingleCopyReplaceCommand(
+                    activeMatch,
+                    primaryLabel,
+                    backupRootPaths,
+                    keepQuarantineBackup
+                  );
+                  const badFolder = activeMatch.problemPhoto.relativePath.includes('/')
+                    ? `${primaryLabel ?? ''}${activeMatch.problemPhoto.relativePath.slice(
+                        0,
+                        activeMatch.problemPhoto.relativePath.lastIndexOf('/') + 1
+                      )}`
+                    : primaryLabel ?? '/';
+
+                  return (
+                    <div className="space-y-3 rounded-lg border border-[#16A34A]/35 bg-[#16A34A]/[0.04] p-4 text-xs dark:border-[#4ADE80]/30 dark:bg-[#16A34A]/10">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                            Copiar la foto buena a la carpeta de la mala y sustituirla
+                          </p>
+                          <p className="font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                            Origen (buena):{' '}
+                            <span className="text-[#14171F] dark:text-[#E2E6EE]">
+                              [{activeMatch.backupSourceLabel}] {activeMatch.replacementPhoto.relativePath}
+                            </span>
+                            <br />
+                            Destino (sustituir):{' '}
+                            <span className="text-[#14171F] dark:text-[#E2E6EE]">
+                              {badFolder}
+                              {targetName}
+                            </span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowReplacePanel(false)}
+                          aria-label="Cerrar panel de sustitución"
+                          className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={savingCopy}
+                          onClick={() => void handleSaveGoodCopyToReplaceBad(activeMatch)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#15803D] disabled:opacity-50"
+                        >
+                          <FolderOutput className="h-3.5 w-3.5" />
+                          Guardar buena como "{targetName}"
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySingleCommand(singleCmd)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                        >
+                          {copiedCmd ? (
+                            <Check className="h-3.5 w-3.5 text-[#16A34A]" />
+                          ) : (
+                            <Terminal className="h-3.5 w-3.5" />
+                          )}
+                          {copiedCmd ? 'Comando copiado' : 'Copiar comando Terminal'}
+                        </button>
+
+                        {supportsDirectoryPicker() && (
+                          <button
+                            type="button"
+                            onClick={() => void onConnectWritablePrimary()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#2563EB]/10 dark:bg-[#1A1C20] dark:text-[#60A5FA]"
+                          >
+                            <HardDriveDownload className="h-3.5 w-3.5" />
+                            Activar escritura directa en carpeta destino
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onMarkReplacedManually(
+                              activeMatch.id,
+                              `Sustituida manualmente por ${activeMatch.replacementPhoto.name}`
+                            );
+                            setShowReplacePanel(false);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Ya la sustituí
+                        </button>
+                      </div>
+
+                      <div className="rounded-md border border-[#E2E5EC] bg-[#F6F7F9] p-2.5 font-mono text-[11px] break-all text-[#14171F] select-all dark:border-[#282B33] dark:bg-[#121316] dark:text-[#D5D9E2]">
+                        {singleCmd}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Forensic row profile comparison */}

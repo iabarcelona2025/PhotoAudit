@@ -599,12 +599,17 @@ export default function App() {
   );
 
   const handleReplaceOnDisk = useCallback(
-    async (match: ReplacementCandidate) => {
+    async (match: ReplacementCandidate, keepQuarantineBackup = true) => {
       const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
       if (!primaryAdapter || !backupAdapter) return;
       setBusyMatchId(match.id);
       try {
-        const note = await executeSafeReplacementOnDisk(match, primaryAdapter, backupAdapter);
+        const note = await executeSafeReplacementOnDisk(
+          match,
+          primaryAdapter,
+          backupAdapter,
+          keepQuarantineBackup
+        );
         setReplacements((prev) =>
           prev.map((m) =>
             m.id === match.id
@@ -612,7 +617,11 @@ export default function App() {
               : m
           )
         );
-        showToast('Archivo sustituido con respaldo verificado en _cuarentena/.');
+        showToast(
+          keepQuarantineBackup
+            ? 'Foto buena copiada y sustituida (respaldo guardado en _cuarentena/).'
+            : 'Foto buena copiada y sustituida en destino.'
+        );
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Error al sustituir el archivo en disco.',
@@ -624,6 +633,32 @@ export default function App() {
     },
     [primaryAdapter, backupAdaptersByLabel, showToast]
   );
+
+  const handleMarkReplacedManually = useCallback(
+    (id: string, note: string) => {
+      setReplacements((prev) =>
+        prev.map((m) =>
+          m.id === id ? { ...m, status: 'replaced_on_disk', actionNote: note } : m
+        )
+      );
+      showToast('Foto marcada como sustituida.');
+    },
+    [showToast]
+  );
+
+  const handleConnectWritablePrimary = useCallback(async () => {
+    try {
+      const adapter = await pickNativeDirectory('photoaudit-primary-dir');
+      setPrimaryAdapter(adapter);
+      showToast(`Permiso de escritura concedido en "${adapter.label}". Ya puedes sustituir en disco directamente.`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo conectar la carpeta con permiso de escritura.',
+        'error'
+      );
+    }
+  }, [showToast]);
 
   const handleClearSession = useCallback(() => {
     abortStep1Ref.current?.abort();
@@ -771,6 +806,7 @@ export default function App() {
             primaryLabel={primaryDisplayPath ?? primaryLabel}
             primaryAdapter={primaryAdapter}
             backupAdaptersByLabel={backupAdaptersByLabel}
+            backupRootPaths={backupRootPaths}
             replacements={replacements}
             activeMatchId={activeMatchId}
             busyMatchId={busyMatchId}
@@ -778,6 +814,8 @@ export default function App() {
             onConfirmMatch={handleConfirmMatch}
             onDiscardMatch={handleDiscardMatch}
             onReplaceOnDisk={handleReplaceOnDisk}
+            onMarkReplacedManually={handleMarkReplacedManually}
+            onConnectWritablePrimary={handleConnectWritablePrimary}
             onGoToStep2={() => setActiveView('buscar')}
             onToast={(m) => showToast(m)}
           />

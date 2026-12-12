@@ -195,47 +195,109 @@ export function Step2BackupHunterView({
           </div>
         </div>
 
-        {/* Matching options */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
-          <div className="flex flex-wrap items-center gap-6">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[#14171F] dark:text-[#F1F3F5]">
-              <input
-                type="checkbox"
-                checked={config.matchByFilename}
-                onChange={(e) => onUpdateConfig({ matchByFilename: e.target.checked })}
-                className="accent-[#2563EB]"
-              />
-              <span>Coincidir también por nombre de fichero (útil si el archivo roto no abre)</span>
-            </label>
+        {/* Matching options with logical percentage scales */}
+        <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {/* 1. Visual similarity minimum % */}
+            <div className="space-y-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              {(() => {
+                const simPct = Math.round(((64 - config.maxDHashDistance) / 64) * 100);
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="step2-dhash"
+                        className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
+                      >
+                        Similitud visual mínima
+                      </label>
+                      <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                        ≥ {simPct} % (≤ {config.maxDHashDistance} bits)
+                      </span>
+                    </div>
+                    <input
+                      id="step2-dhash"
+                      type="range"
+                      min={70}
+                      max={97}
+                      step={1}
+                      value={Math.min(97, Math.max(70, simPct))}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        const dist = Math.max(2, Math.min(19, Math.round((64 * (100 - pct)) / 100)));
+                        onUpdateConfig({
+                          maxDHashDistance: dist,
+                          maxTopDHashDistance: Math.max(2, dist - 1),
+                        });
+                      }}
+                      className="w-full accent-[#2563EB]"
+                    />
+                    <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                      <span>70 % Amplia</span>
+                      <span>84 % Recomendada</span>
+                      <span>97 % Estricta</span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
 
-            <div className="flex items-center gap-2.5 text-[#5A6270] dark:text-[#9BA1AE]">
-              <label htmlFor="step2-dhash" className="font-medium text-[#14171F] dark:text-[#F1F3F5]">
-                Tolerancia visual dHash:
-              </label>
+            {/* 2. Minimum replacement resolution scale (anti-thumbnail) */}
+            <div className="space-y-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="step2-min-scale"
+                  className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
+                >
+                  Tamaño mínimo del repuesto
+                </label>
+                <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                  ≥ {config.minReplacementScalePercent} %
+                </span>
+              </div>
               <input
-                id="step2-dhash"
+                id="step2-min-scale"
                 type="range"
-                min={2}
-                max={18}
-                step={1}
-                value={config.maxDHashDistance}
-                onChange={(e) => onUpdateConfig({ maxDHashDistance: Number(e.target.value) })}
-                className="w-28 accent-[#2563EB]"
+                min={40}
+                max={100}
+                step={5}
+                value={config.minReplacementScalePercent}
+                onChange={(e) =>
+                  onUpdateConfig({ minReplacementScalePercent: Number(e.target.value) })
+                }
+                className="w-full accent-[#2563EB]"
               />
-              <span className="font-mono tabular-nums text-[#14171F] dark:text-[#F1F3F5]">
-                ≤ {config.maxDHashDistance} bits
-              </span>
+              <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                <span>40 %</span>
+                <span>75 % Recomendada</span>
+                <span>100 % Igual o mayor</span>
+              </div>
+            </div>
+
+            {/* 3. Filename fallback + Scanned disks summary */}
+            <div className="flex flex-col justify-between space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <label className="flex cursor-pointer items-start gap-2 text-[#14171F] dark:text-[#F1F3F5]">
+                <input
+                  type="checkbox"
+                  checked={config.matchByFilename}
+                  onChange={(e) => onUpdateConfig({ matchByFilename: e.target.checked })}
+                  className="mt-0.5 accent-[#2563EB]"
+                />
+                <span className="font-medium leading-snug">
+                  Coincidir también por nombre de fichero (útil si el archivo roto no abre)
+                </span>
+              </label>
+
+              {scannedBackupLabels.length > 0 && (
+                <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  Discos revisados:{' '}
+                  <strong className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
+                    {scannedBackupLabels.join(' · ')}
+                  </strong>
+                </p>
+              )}
             </div>
           </div>
-
-          {scannedBackupLabels.length > 0 && (
-            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-              Discos revisados:{' '}
-              <strong className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
-                {scannedBackupLabels.join(' · ')}
-              </strong>
-            </span>
-          )}
         </div>
       </section>
 

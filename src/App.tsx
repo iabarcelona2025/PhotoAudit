@@ -29,10 +29,15 @@ import {
 const STORAGE_CATALOG_KEY = 'photoaudit_step1_catalog_v1';
 
 const DEFAULT_CONFIG: ScanConfig = {
-  flatBandMinPercent: 14,
+  flatBandMinPercent: 12,
+  detectPossibleThumbnails: true,
+  thumbnailMaxEdgePx: 600,
+  thumbnailMaxSizeKb: 35,
+  checkMetadataHeaders: true,
   matchByFilename: true,
   maxDHashDistance: 10,
   maxTopDHashDistance: 9,
+  minReplacementScalePercent: 75,
 };
 
 const IDLE_PROGRESS: ScanProgress = {
@@ -541,6 +546,16 @@ export default function App() {
     void runBackupScan(simBackupRef.current, config);
   }, [config, runBackupScan]);
 
+  const handleRescanPrimary = useCallback(() => {
+    if (!primaryAdapter) return;
+    void runPrimaryScan(primaryAdapter, config);
+  }, [primaryAdapter, config, runPrimaryScan]);
+
+  const handleResetConfig = useCallback(() => {
+    setConfig(DEFAULT_CONFIG);
+    showToast('Parámetros restablecidos a valores recomendados.');
+  }, [showToast]);
+
   const handleConfirmMatch = useCallback(
     (id: string) => {
       setReplacements((prev) =>
@@ -656,11 +671,14 @@ export default function App() {
         {activeView === 'analizar' && (
           <Step1AnalyzerView
             sourceLabel={primaryLabel}
+            canRescan={Boolean(primaryAdapter)}
             photos={primaryPhotos}
             config={config}
             progress={step1Progress}
             errorBanner={step1Error}
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+            onResetConfig={handleResetConfig}
+            onRescan={handleRescanPrimary}
             onSelectUniversalFiles={handleSelectUniversalPrimary}
             onSelectNativeFolder={() => void handleSelectNativePrimary()}
             onLoadSimulation={() => void handleLoadSimulation()}

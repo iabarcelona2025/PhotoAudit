@@ -185,6 +185,35 @@ function drawSceneCourtyard(ctx: CanvasRenderingContext2D, w: number, h: number)
     ctx.closePath();
     ctx.fill();
   }
+
+  // Add subtle natural texture so healthy sample has realistic photographic JPEG byte weight
+  for (let y = 0; y < h; y += 6) {
+    for (let x = 0; x < w; x += 6) {
+      const n = ((x * 37 + y * 17) % 29) - 14;
+      ctx.fillStyle = n > 0 ? `rgba(255,255,255,${n / 260})` : `rgba(0,0,0,${-n / 260})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+}
+
+function injectCorruptExifApp1(jpegBuffer: ArrayBuffer): ArrayBuffer {
+  const src = new Uint8Array(jpegBuffer);
+  if (src.length < 4 || src[0] !== 0xff || src[1] !== 0xd8) return jpegBuffer;
+  // Build APP1 (FF E1) carrying "Exif\0\0" + corrupted TIFF header (bad byte order 0x58 0x58 & truncated IFD)
+  const app1 = new Uint8Array([
+    0xff, 0xe1,
+    0x00, 0x14, // segment length = 20 bytes
+    0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // "Exif\0\0"
+    0x58, 0x58, // invalid TIFF byte order (should be II or MM)
+    0x00, 0x99, // invalid TIFF magic (should be 42)
+    0x00, 0x00, 0x99, 0x99, // out-of-bounds IFD0 pointer
+    0x00, 0x00, 0x00, 0x00,
+  ]);
+  const out = new Uint8Array(src.length + app1.length);
+  out.set(src.subarray(0, 2), 0);
+  out.set(app1, 2);
+  out.set(src.subarray(2), 2 + app1.length);
+  return out.buffer;
 }
 
 function buildSyntheticRawCr2WithPreview(jpegBuffer: ArrayBuffer): ArrayBuffer {
@@ -213,19 +242,19 @@ export async function createSyntheticDemoDisks(): Promise<{
   // 1. Lighthouse: Primary has 46% gray band (Sospechosa), Backup has intact original
   const cLightOk = createCanvas(960, 640);
   drawSceneLighthouse(cLightOk.getContext('2d')!, 960, 640);
-  const lightGoodBuf = await canvasToArrayBuffer(cLightOk, 'image/jpeg', 0.92);
+  const lightGoodBuf = await canvasToArrayBuffer(cLightOk, 'image/jpeg', 0.94);
 
   const cLightBad = createCanvas(960, 640);
   const ctxLightBad = cLightBad.getContext('2d')!;
   drawSceneLighthouse(ctxLightBad, 960, 640);
   ctxLightBad.fillStyle = '#808080';
   ctxLightBad.fillRect(0, Math.floor(640 * 0.54), 960, Math.ceil(640 * 0.46));
-  const lightBadBuf = await canvasToArrayBuffer(cLightBad, 'image/jpeg', 0.9);
+  const lightBadBuf = await canvasToArrayBuffer(cLightBad, 'image/jpeg', 0.92);
 
   // 2. Mountains: Primary truncated JPEG missing FF D9 (renamed FILE_0089.jpg), Backup intact
   const cMtn = createCanvas(960, 640);
   drawSceneMountains(cMtn.getContext('2d')!, 960, 640);
-  const mtnGoodBuf = await canvasToArrayBuffer(cMtn, 'image/jpeg', 0.92);
+  const mtnGoodBuf = await canvasToArrayBuffer(cMtn, 'image/jpeg', 0.94);
   const mtnTruncatedBuf = mtnGoodBuf.slice(0, Math.floor(mtnGoodBuf.byteLength * 0.78));
 
   // 3. Botanical PNG: Primary missing IEND chunk, Backup intact
@@ -237,17 +266,21 @@ export async function createSyntheticDemoDisks(): Promise<{
   // 4. Canon CR2 RAW (Primary has corrupted TIFF header, Backup has intact CR2)
   const cRaw = createCanvas(840, 560);
   drawSceneForestRoad(cRaw.getContext('2d')!, 840, 560);
-  const rawPreview = await canvasToArrayBuffer(cRaw, 'image/jpeg', 0.9);
+  const rawPreview = await canvasToArrayBuffer(cRaw, 'image/jpeg', 0.92);
   const cr2GoodBuf = buildSyntheticRawCr2WithPreview(rawPreview);
   const cr2BadBuf = cr2GoodBuf.slice(0);
-  // Corrupt the TIFF magic bytes on primary CR2 so it fails header validation
   new Uint8Array(cr2BadBuf)[0] = 0x00;
   new Uint8Array(cr2BadBuf)[1] = 0x00;
 
-  // 5. Courtyard: Healthy photo in Primary
-  const cCourt = createCanvas(1024, 680);
-  drawSceneCourtyard(cCourt.getContext('2d')!, 1024, 680);
-  const courtGoodBuf = await canvasToArrayBuffer(cCourt, 'image/jpeg', 0.92);
+  // 5. Courtyard: Healthy full-res photo in Primary + Corrupt EXIF variant + Tiny Thumbnail variant
+  const cCourt = createCanvas(1280, 854);
+  drawSceneCourtyard(cCourt.getContext('2d')!, 1280, 854);
+  const courtGoodBuf = await canvasToArrayBuffer(cCourt, 'image/jpeg', 0.95);
+  const courtBadExifBuf = injectCorruptExifApp1(courtGoodBuf);
+
+  const cCourtThumb = createCanvas(320, 214);
+  drawSceneCourtyard(cCourtThumb.getContext('2d')!, 320, 214);
+  const courtThumbBuf = await canvasToArrayBuffer(cCourtThumb, 'image/jpeg', 0.85);
 
   const now = Date.now();
 
@@ -256,6 +289,8 @@ export async function createSyntheticDemoDisks(): Promise<{
     { path: 'Recuperadas/FILE_0089.jpg', data: mtnTruncatedBuf, lastModified: now - 86400_000 * 3, mimeType: 'image/jpeg' },
     { path: 'Estudio/IMG_3310_botanica.png', data: botMissingIendBuf, lastModified: now - 86400_000 * 4, mimeType: 'image/png' },
     { path: 'Canon_RAW/IMG_0415_bosque.cr2', data: cr2BadBuf, lastModified: now - 86400_000 * 5, mimeType: 'image/x-canon-cr2' },
+    { path: 'Eventos/IMG_4820_metadatos_exif.jpg', data: courtBadExifBuf, lastModified: now - 86400_000 * 6, mimeType: 'image/jpeg' },
+    { path: 'Recuperadas/IMG_0912_miniatura.jpg', data: courtThumbBuf, lastModified: now - 86400_000 * 7, mimeType: 'image/jpeg' },
     { path: 'Viajes/patio_soleado.jpg', data: courtGoodBuf, lastModified: now - 86400_000 * 2, mimeType: 'image/jpeg' },
     { path: `${QUARANTINE_DIR}/ya_en_cuarentena.jpg`, data: courtGoodBuf, lastModified: now - 86400_000 * 10, mimeType: 'image/jpeg' },
   ]);

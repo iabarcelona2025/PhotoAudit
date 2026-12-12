@@ -22,10 +22,31 @@ const RAW_TIFF_EXTS = new Set([
   'srw',
   'tif',
   'tiff',
-  'raf',
 ]);
 
 const RAW_MP4_EXTS = new Set(['cr3', 'heic', 'heif']);
+
+// Precomputed IEEE 802.3 CRC-32 lookup table for exact PNG chunk validation
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array, start: number, length: number): number {
+  let crc = 0xffffffff;
+  const end = Math.min(bytes.length, start + length);
+  for (let i = start; i < end; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
   const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
@@ -37,7 +58,28 @@ async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
   return hex;
 }
 
-function detectFormat(bytes: Uint8Array, ext: string): ImageFormatKind {
+function readAscii(bytes: Uint8Array, start: number, len: number): string {
+  const end = Math.min(bytes.length, start + len);
+  let out = '';
+  for (let i = start; i < end; i++) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+function expectedFormatFromExtension(ext: string): ImageFormatKind {
+  if (ext === 'jpg' || ext === 'jpeg') return 'JPEG';
+  if (ext === 'png') return 'PNG';
+  if (ext === 'webp') return 'WEBP';
+  if (ext === 'gif') return 'GIF';
+  if (ext === 'bmp') return 'BMP';
+  if (ext === 'raf') return 'RAW-RAF';
+  if (RAW_MP4_EXTS.has(ext)) return 'RAW-MP4';
+  if (RAW_TIFF_EXTS.has(ext)) return 'RAW-TIFF';
+  return 'DESCONOCIDO';
+}
+
+function detectMagicFormat(bytes: Uint8Array): ImageFormatKind | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return 'JPEG';
   }
@@ -67,11 +109,22 @@ function detectFormat(bytes: Uint8Array, ext: string): ImageFormatKind {
   ) {
     return 'WEBP';
   }
-  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
     return 'GIF';
   }
   if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
     return 'BMP';
+  }
+  if (bytes.length >= 16 && readAscii(bytes, 0, 15) === 'FUJIFILMCCD-RAW') {
+    return 'RAW-RAF';
   }
   // ISO BMFF / MP4 container (CR3, HEIC, HEIF): 'ftyp' at offset 4..7
   if (
@@ -86,54 +139,618 @@ function detectFormat(bytes: Uint8Array, ext: string): ImageFormatKind {
   // TIFF-based RAW (II 42, MM 42, RW2 II 0x55, ORF II RO/RS)
   if (
     bytes.length >= 8 &&
-    ((bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x55 || bytes[2] === 0x52)) ||
+    ((bytes[0] === 0x49 &&
+      bytes[1] === 0x49 &&
+      (bytes[2] === 0x2a || bytes[2] === 0x55 || bytes[2] === 0x52)) ||
       (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))
   ) {
     return 'RAW-TIFF';
   }
-
-  // Fallback by extension if header is damaged
-  if (ext === 'jpg' || ext === 'jpeg') return 'JPEG';
-  if (ext === 'png') return 'PNG';
-  if (ext === 'webp') return 'WEBP';
-  if (ext === 'gif') return 'GIF';
-  if (ext === 'bmp') return 'BMP';
-  if (RAW_MP4_EXTS.has(ext)) return 'RAW-MP4';
-  if (RAW_TIFF_EXTS.has(ext)) return 'RAW-TIFF';
-  return 'DESCONOCIDO';
+  return null;
 }
 
-function checkJpegEof(bytes: Uint8Array): { soiOk: boolean; eoiOk: boolean; trailingZeros: number } {
-  const soiOk = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8;
-  // Walk backwards skipping optional trailing 0x00 / 0xFF padding up to 512 bytes
-  let end = bytes.length - 1;
-  let trailingZeros = 0;
-  const minLimit = Math.max(1, bytes.length - 512);
-  while (end > minLimit && (bytes[end] === 0x00 || bytes[end] === 0xff)) {
-    if (bytes[end] === 0x00) trailingZeros++;
-    end--;
+/**
+ * Checks if a file is overwhelmingly filled with a single repeated dead byte (0x00 or 0xFF),
+ * typical of wiped/recovered bad disk sectors.
+ */
+function checkConstantFillFile(bytes: Uint8Array): { isDead: boolean; fillByte: number } {
+  if (bytes.length < 64) return { isDead: false, fillByte: 0 };
+  const sampleTarget = Math.min(bytes.length, 65536);
+  const step = Math.max(1, Math.floor(bytes.length / sampleTarget));
+  let zeroCount = 0;
+  let ffCount = 0;
+  let sampled = 0;
+  for (let i = 0; i < bytes.length; i += step) {
+    const b = bytes[i];
+    if (b === 0x00) zeroCount++;
+    else if (b === 0xff) ffCount++;
+    sampled++;
   }
+  if (zeroCount / sampled >= 0.98) return { isDead: true, fillByte: 0x00 };
+  if (ffCount / sampled >= 0.98) return { isDead: true, fillByte: 0xff };
+  return { isDead: false, fillByte: 0 };
+}
+
+/**
+ * Validates a TIFF-formatted EXIF payload (used by JPEG APP1, PNG eXIf, and WebP EXIF).
+ * Verifies byte order, TIFF magic 42, IFD0 offset, IFD0 entry table bounds, and tag types.
+ */
+function validateExifTiffPayload(
+  bytes: Uint8Array,
+  tiffStart: number,
+  tiffLen: number
+): { ok: boolean; severity: 'warning' | 'error'; detail: string; entryCount: number } {
+  if (tiffLen < 8 || tiffStart + tiffLen > bytes.length) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Cabecera TIFF de metadatos EXIF truncada (${tiffLen} B).`,
+      entryCount: 0,
+    };
+  }
+
+  const b0 = bytes[tiffStart];
+  const b1 = bytes[tiffStart + 1];
+  const isLE = b0 === 0x49 && b1 === 0x49;
+  const isBE = b0 === 0x4d && b1 === 0x4d;
+  if (!isLE && !isBE) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Orden de bytes EXIF inválido (0x${b0.toString(16).padStart(2, '0')}${b1
+        .toString(16)
+        .padStart(2, '0')} en lugar de II/MM).`,
+      entryCount: 0,
+    };
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset + tiffStart, tiffLen);
+  const magic = view.getUint16(2, isLE);
+  if (magic !== 42) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Identificador TIFF en EXIF corrupto (valor ${magic}, se esperaba 42).`,
+      entryCount: 0,
+    };
+  }
+
+  const ifd0Offset = view.getUint32(4, isLE);
+  if (ifd0Offset < 8 || ifd0Offset + 2 > tiffLen) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Puntero IFD0 de metadatos EXIF fuera de rango (offset ${ifd0Offset} en bloque de ${tiffLen} B).`,
+      entryCount: 0,
+    };
+  }
+
+  const entryCount = view.getUint16(ifd0Offset, isLE);
+  if (entryCount > 512) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Número de etiquetas EXIF anómalo en IFD0 (${entryCount} entradas).`,
+      entryCount,
+    };
+  }
+
+  const tableEnd = ifd0Offset + 2 + entryCount * 12;
+  if (tableEnd > tiffLen) {
+    return {
+      ok: false,
+      severity: 'error',
+      detail: `Tabla IFD0 de metadatos EXIF truncada (${entryCount} etiquetas requieren hasta byte ${tableEnd}, bloque de ${tiffLen} B).`,
+      entryCount,
+    };
+  }
+
+  let invalidTypes = 0;
+  let outOfBoundsValues = 0;
+  const typeSizeTable: Record<number, number> = {
+    1: 1,
+    2: 1,
+    3: 2,
+    4: 4,
+    5: 8,
+    6: 1,
+    7: 1,
+    8: 2,
+    9: 4,
+    10: 8,
+    11: 4,
+    12: 8,
+    13: 4,
+  };
+
+  for (let i = 0; i < entryCount; i++) {
+    const eOff = ifd0Offset + 2 + i * 12;
+    const tagType = view.getUint16(eOff + 2, isLE);
+    const count = view.getUint32(eOff + 4, isLE);
+    const typeSize = typeSizeTable[tagType];
+    if (!typeSize) {
+      invalidTypes++;
+      continue;
+    }
+    const byteSize = count * typeSize;
+    if (byteSize > 4) {
+      const valueOffset = view.getUint32(eOff + 8, isLE);
+      if (valueOffset < 8 || valueOffset + byteSize > tiffLen + 64) {
+        outOfBoundsValues++;
+      }
+    }
+  }
+
+  if (invalidTypes > 0) {
+    return {
+      ok: false,
+      severity: 'warning',
+      detail: `Metadatos EXIF con ${invalidTypes} tipo(s) de etiqueta TIFF inválidos en IFD0.`,
+      entryCount,
+    };
+  }
+  if (outOfBoundsValues > 0) {
+    return {
+      ok: false,
+      severity: 'warning',
+      detail: `Metadatos EXIF con ${outOfBoundsValues} puntero(s) de valor fuera de los límites del segmento.`,
+      entryCount,
+    };
+  }
+
+  return {
+    ok: true,
+    severity: 'warning',
+    detail: `Cabecera EXIF válida (${isLE ? 'II' : 'MM'}, ${entryCount} etiquetas IFD0).`,
+    entryCount,
+  };
+}
+
+function validateXmpPayload(
+  bytes: Uint8Array,
+  start: number,
+  len: number
+): { ok: boolean; detail: string } {
+  if (len < 16 || start + len > bytes.length) {
+    return { ok: false, detail: 'Segmento de metadatos XMP demasiado corto o truncado.' };
+  }
+  const inspectLen = Math.min(len, 4096);
+  const snippet = readAscii(bytes, start, inspectLen);
+  let nullBytes = 0;
+  for (let i = 0; i < inspectLen; i++) {
+    if (bytes[start + i] === 0x00) nullBytes++;
+  }
+  if (nullBytes > inspectLen * 0.25) {
+    return { ok: false, detail: 'Metadatos XMP rellenos de bytes nulos o corruptos.' };
+  }
+  if (!snippet.includes('<') || (!snippet.includes('xmp') && !snippet.includes('RDF') && !snippet.includes('<?xpacket'))) {
+    return { ok: false, detail: 'Cabecera XMP sin estructura XML/RDF reconocible.' };
+  }
+  return { ok: true, detail: 'Estructura XML de metadatos XMP válida.' };
+}
+
+function validateIccChunk(
+  bytes: Uint8Array,
+  segStart: number,
+  segLen: number
+): { ok: boolean; detail: string } {
+  // After "ICC_PROFILE\0" (12 bytes): byte 12 = seqNo (1..N), byte 13 = totalChunks
+  if (segLen < 14 || segStart + segLen > bytes.length) {
+    return { ok: false, detail: 'Cabecera de perfil de color ICC truncada.' };
+  }
+  const seq = bytes[segStart + 12];
+  const total = bytes[segStart + 13];
+  if (seq === 0 || total === 0 || seq > total) {
+    return {
+      ok: false,
+      detail: `Secuencia de perfil ICC inválida (bloque ${seq}/${total}).`,
+    };
+  }
+  const iccDataStart = segStart + 14;
+  const iccDataLen = segLen - 14;
+  if (seq === 1 && iccDataLen >= 40) {
+    const sig = readAscii(bytes, iccDataStart + 36, 4);
+    if (sig !== 'acsp') {
+      return {
+        ok: false,
+        detail: `Firma de perfil ICC corrupta ("${sig.replace(/[^\x20-\x7e]/g, '?')}" en lugar de "acsp").`,
+      };
+    }
+  }
+  return { ok: true, detail: `Perfil ICC verificado (bloque ${seq}/${total}).` };
+}
+
+interface JpegDeepReport {
+  soiOk: boolean;
+  eoiOk: boolean;
+  headerDims: { width: number; height: number } | null;
+  findings: ForensicFinding[];
+}
+
+/**
+ * Deep JPEG parser covering:
+ * - SOI / EOI markers
+ * - Marker segment synchronization & bounds
+ * - Required coding tables (SOF, DQT, DHT, SOS)
+ * - Metadata headers (APP1 EXIF TIFF/IFD0, APP1 XMP, APP2 ICC)
+ * - Entropy-coded scan bitstream (illegal unescaped markers, restart marker sequence, dead zero blocks)
+ */
+function inspectJpegDeep(bytes: Uint8Array, isEmbeddedPreview = false): JpegDeepReport {
+  const findings: ForensicFinding[] = [];
+  const prefix = isEmbeddedPreview ? 'Preview embebido: ' : '';
+
+  const soiOk = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (!soiOk) {
+    findings.push({
+      code: 'JPG_NO_SOI',
+      severity: 'error',
+      category: 'container',
+      label: `${prefix}Falta cabecera JPEG (FF D8)`,
+      detail: 'El inicio del archivo no coincide con una firma JPEG válida.',
+    });
+    return { soiOk: false, eoiOk: false, headerDims: null, findings };
+  }
+
+  let offset = 2;
+  let hasSof = false;
+  let isArithmeticCoding = false;
+  let hasDqt = false;
+  let hasDht = false;
+  let hasSos = false;
   let eoiOk = false;
-  if (end >= 1 && bytes[end - 1] === 0xff && bytes[end] === 0xd9) {
-    eoiOk = true;
-  } else {
-    // Also check last 64 bytes in case of small EXIF/APP trailing block
-    const scanStart = Math.max(0, bytes.length - 64);
-    for (let i = bytes.length - 2; i >= scanStart; i--) {
+  let headerDims: { width: number; height: number } | null = null;
+  let exifChecked = 0;
+  let exifErrors = 0;
+  let xmpErrors = 0;
+  let iccErrors = 0;
+  let invalidEntropyMarkers = 0;
+  let firstInvalidEntropyMarker = '';
+  let maxZeroRunInEntropy = 0;
+  let truncatedSegment = false;
+  let syncNoiseBeforeSos = false;
+
+  const parseSegmentHeader = (): boolean => {
+    while (offset < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        syncNoiseBeforeSos = true;
+        // Try to resync to next 0xFF
+        while (offset < bytes.length && bytes[offset] !== 0xff) offset++;
+        if (offset >= bytes.length) return false;
+      }
+      while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+      if (offset >= bytes.length) return false;
+
+      const marker = bytes[offset++];
+      if (marker === 0x00) continue;
+      if (marker === 0xd9) {
+        eoiOk = true;
+        return false;
+      }
+      // Standalone markers without length
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+
+      if (offset + 2 > bytes.length) {
+        truncatedSegment = true;
+        return false;
+      }
+      const len = (bytes[offset] << 8) | bytes[offset + 1];
+      if (len < 2 || offset + len > bytes.length) {
+        truncatedSegment = true;
+        findings.push({
+          code: 'JPG_SEGMENT_TRUNCATED',
+          severity: 'error',
+          category: 'encoding',
+          label: `${prefix}Segmento JPEG truncado (0xFF${marker.toString(16).toUpperCase()})`,
+          detail: `El marcador en el byte ${offset - 2} declara ${len} B pero excede el tamaño del archivo (${bytes.length} B).`,
+        });
+        return false;
+      }
+
+      const payloadStart = offset + 2;
+      const payloadLen = len - 2;
+
+      // Quantization table (DQT)
+      if (marker === 0xdb) {
+        hasDqt = true;
+      }
+      // Huffman table (DHT)
+      else if (marker === 0xc4) {
+        hasDht = true;
+      }
+      // Start of Frame (SOF0..SOF15 excluding DHT/DAC/JPG)
+      else if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        if (marker >= 0xc9) isArithmeticCoding = true;
+        if (payloadLen >= 6) {
+          const precision = bytes[payloadStart];
+          const h = (bytes[payloadStart + 1] << 8) | bytes[payloadStart + 2];
+          const w = (bytes[payloadStart + 3] << 8) | bytes[payloadStart + 4];
+          const components = bytes[payloadStart + 5];
+          if (
+            w > 0 &&
+            h > 0 &&
+            (precision === 8 || precision === 12 || precision === 16) &&
+            components >= 1 &&
+            components <= 4
+          ) {
+            hasSof = true;
+            headerDims = { width: w, height: h };
+          } else {
+            findings.push({
+              code: 'JPG_SOF_INVALID',
+              severity: 'error',
+              category: 'encoding',
+              label: `${prefix}Encabezado SOF corrupto`,
+              detail: `Parámetros de cuadro JPEG inválidos (${w}×${h}, precisión ${precision} bits, ${components} canales).`,
+            });
+          }
+        }
+      }
+      // APP1: EXIF or XMP metadata header
+      else if (marker === 0xe1) {
+        if (
+          payloadLen >= 6 &&
+          readAscii(bytes, payloadStart, 4) === 'Exif'
+        ) {
+          exifChecked++;
+          if (bytes[payloadStart + 4] !== 0x00 || bytes[payloadStart + 5] !== 0x00) {
+            exifErrors++;
+            findings.push({
+              code: 'EXIF_HEADER_CORRUPT',
+              severity: 'error',
+              category: 'metadata',
+              label: `${prefix}Encabezado de metadatos EXIF corrupto`,
+              detail: 'El bloque APP1 "Exif" no contiene los dos bytes nulos de firma estándar.',
+            });
+          } else {
+            const exifRes = validateExifTiffPayload(bytes, payloadStart + 6, payloadLen - 6);
+            if (!exifRes.ok) {
+              exifErrors++;
+              findings.push({
+                code: 'EXIF_HEADER_CORRUPT',
+                severity: exifRes.severity,
+                category: 'metadata',
+                label: `${prefix}Metadatos EXIF dañados o truncados`,
+                detail: exifRes.detail,
+              });
+            }
+          }
+        } else if (
+          payloadLen >= 29 &&
+          readAscii(bytes, payloadStart, 29) === 'http://ns.adobe.com/xap/1.0/\0'
+        ) {
+          const xmpRes = validateXmpPayload(bytes, payloadStart + 29, payloadLen - 29);
+          if (!xmpRes.ok) {
+            xmpErrors++;
+            findings.push({
+              code: 'XMP_HEADER_CORRUPT',
+              severity: 'warning',
+              category: 'metadata',
+              label: `${prefix}Metadatos XMP corruptos`,
+              detail: xmpRes.detail,
+            });
+          }
+        }
+      }
+      // APP2: ICC Color Profile
+      else if (marker === 0xe2) {
+        if (payloadLen >= 12 && readAscii(bytes, payloadStart, 12) === 'ICC_PROFILE\0') {
+          const iccRes = validateIccChunk(bytes, payloadStart, payloadLen);
+          if (!iccRes.ok) {
+            iccErrors++;
+            findings.push({
+              code: 'ICC_PROFILE_CORRUPT',
+              severity: 'warning',
+              category: 'metadata',
+              label: `${prefix}Perfil de color ICC corrupto`,
+              detail: iccRes.detail,
+            });
+          }
+        }
+      }
+      // Start of Scan (SOS) -> advance past SOS header into entropy-coded bitstream
+      else if (marker === 0xda) {
+        hasSos = true;
+        offset += len;
+        return true;
+      }
+
+      offset += len;
+    }
+    return false;
+  };
+
+  // Walk initial headers + one or more entropy scans (handles both baseline & progressive JPEGs)
+  let scansVisited = 0;
+  while (offset < bytes.length && !eoiOk && scansVisited < 64) {
+    const enteredScan = parseSegmentHeader();
+    if (!enteredScan || eoiOk) break;
+    scansVisited++;
+
+    // Scan entropy-coded data until EOI or next valid inter-scan marker
+    let curZeroRun = 0;
+    while (offset < bytes.length) {
+      const b = bytes[offset++];
+      if (b === 0x00) {
+        curZeroRun++;
+        if (curZeroRun > maxZeroRunInEntropy) maxZeroRunInEntropy = curZeroRun;
+        continue;
+      }
+      curZeroRun = 0;
+
+      if (b !== 0xff) continue;
+
+      // Skip consecutive 0xFF padding bytes
+      while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+      if (offset >= bytes.length) break;
+
+      const m = bytes[offset++];
+      // 0x00 = stuffed literal 0xFF byte inside Huffman stream
+      if (m === 0x00) continue;
+      // Restart markers RST0..RST7 are valid inside entropy data
+      if (m >= 0xd0 && m <= 0xd7) continue;
+      // EOI = end of JPEG image
+      if (m === 0xd9) {
+        eoiOk = true;
+        break;
+      }
+      // Valid markers that terminate the current scan (e.g. progressive JPEG next scan)
+      if (
+        m === 0xc4 || // DHT
+        m === 0xda || // SOS
+        m === 0xdb || // DQT
+        m === 0xdc || // DNL
+        m === 0xdd || // DRI
+        m === 0xcc || // DAC
+        m === 0xfe || // COM
+        (m >= 0xe0 && m <= 0xef) // APP0..APP15
+      ) {
+        // Rewind 2 bytes so parseSegmentHeader handles this marker cleanly
+        offset -= 2;
+        break;
+      }
+
+      // Any other unescaped 0xFF XX inside entropy data is bitstream corruption!
+      invalidEntropyMarkers++;
+      if (!firstInvalidEntropyMarker) {
+        firstInvalidEntropyMarker = `0xFF${m.toString(16).toUpperCase().padStart(2, '0')} en byte ${
+          offset - 2
+        }`;
+      }
+    }
+  }
+
+  // Fallback EOI tail scan only if entropy walk didn't hit EOI (in case of trailing data)
+  if (!eoiOk && bytes.length >= 4) {
+    const tailStart = Math.max(0, bytes.length - 64);
+    for (let i = bytes.length - 2; i >= tailStart; i--) {
       if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) {
         eoiOk = true;
         break;
       }
     }
   }
-  return { soiOk, eoiOk, trailingZeros };
+
+  if (syncNoiseBeforeSos && !truncatedSegment) {
+    findings.push({
+      code: 'JPG_MARKER_SYNC_ERR',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Bytes corruptos en encabezados JPEG`,
+      detail: 'Se detectaron bytes fuera de estructura entre los marcadores de cabecera JPEG.',
+    });
+  }
+
+  if (!hasSof) {
+    findings.push({
+      code: 'JPG_MISSING_SOF',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Falta encabezado de imagen JPEG (SOF)`,
+      detail: 'No se encontró un marcador SOF válido con las dimensiones y codificación de la foto.',
+    });
+  }
+
+  if (!hasDqt) {
+    findings.push({
+      code: 'JPG_MISSING_DQT',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Falta tabla de cuantización JPEG (DQT)`,
+      detail: 'Sin tablas DQT el decodificador no puede reconstruir correctamente los bloques DCT.',
+    });
+  }
+
+  if (hasSof && !isArithmeticCoding && !hasDht) {
+    findings.push({
+      code: 'JPG_MISSING_DHT',
+      severity: 'warning',
+      category: 'encoding',
+      label: `${prefix}Falta tabla Huffman JPEG (DHT)`,
+      detail: 'El archivo no declara tablas Huffman explícitas (DHT), lo que causa errores en muchos visores.',
+    });
+  }
+
+  if (!hasSos) {
+    findings.push({
+      code: 'JPG_MISSING_SOS',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Falta flujo de datos JPEG (SOS)`,
+      detail: 'El archivo solo contiene cabeceras o está cortado antes del inicio de escaneo SOS.',
+    });
+  }
+
+  if (invalidEntropyMarkers > 0) {
+    findings.push({
+      code: 'JPG_ENTROPY_CORRUPT',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Flujo de codificación JPEG corrupto (${invalidEntropyMarkers} marcador${
+        invalidEntropyMarkers === 1 ? '' : 'es'
+      } ilegal${invalidEntropyMarkers === 1 ? '' : 'es'})`,
+      detail: `Se encontró un marcador inválido sin escapar (${firstInvalidEntropyMarker}) dentro de los datos comprimidos Huffman.`,
+    });
+  }
+
+  if (maxZeroRunInEntropy >= 8192) {
+    findings.push({
+      code: 'JPG_ENTROPY_ZERO_BLOCK',
+      severity: 'error',
+      category: 'encoding',
+      label: `${prefix}Bloque de ceros en los datos JPEG (${Math.round(maxZeroRunInEntropy / 1024)} KB)`,
+      detail: 'Se detectó una secuencia anómala de bytes 0x00 dentro del flujo comprimido (típico de sectores dañados).',
+    });
+  }
+
+  if (!eoiOk) {
+    findings.push({
+      code: 'JPG_NO_EOI',
+      severity: 'error',
+      category: 'container',
+      label: `${prefix}Falta fin de archivo JPEG (FF D9)`,
+      detail: 'El flujo JPEG está truncado antes del marcador de cierre FF D9.',
+    });
+  }
+
+  if (findings.length === 0) {
+    const metaNote =
+      exifChecked > 0 && exifErrors === 0 && xmpErrors === 0 && iccErrors === 0
+        ? ' · Metadatos EXIF verificados'
+        : '';
+    findings.push({
+      code: 'JPG_OK',
+      severity: 'ok',
+      category: 'encoding',
+      label: `${prefix}Codificación y marcadores JPEG íntegros`,
+      detail: `SOI/EOI (FF D8·FF D9), tablas SOF/DQT/DHT y flujo entrópico válidos${metaNote}.`,
+    });
+  }
+
+  return { soiOk, eoiOk, headerDims, findings };
 }
 
-function checkPngStructure(bytes: Uint8Array): {
+interface PngDeepReport {
   sigOk: boolean;
   iendOk: boolean;
   headerDims: { width: number; height: number } | null;
-} {
+  findings: ForensicFinding[];
+}
+
+/**
+ * Deep PNG validator:
+ * - 8-byte PNG signature
+ * - Exact IEEE CRC-32 check on EVERY chunk (critical & metadata chunks)
+ * - IHDR validity (bit depth, color type, compression, filter, interlace)
+ * - eXIf metadata chunk TIFF/IFD validation
+ * - IDAT presence and IEND completion
+ */
+function inspectPngDeep(bytes: Uint8Array): PngDeepReport {
+  const findings: ForensicFinding[] = [];
   const sigOk =
     bytes.length >= 24 &&
     bytes[0] === 0x89 &&
@@ -145,174 +762,711 @@ function checkPngStructure(bytes: Uint8Array): {
     bytes[6] === 0x1a &&
     bytes[7] === 0x0a;
 
-  let headerDims: { width: number; height: number } | null = null;
-  if (
-    sigOk &&
-    bytes[12] === 0x49 &&
-    bytes[13] === 0x48 &&
-    bytes[14] === 0x44 &&
-    bytes[15] === 0x52
-  ) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const width = view.getUint32(16, false);
-    const height = view.getUint32(20, false);
-    if (width > 0 && height > 0 && width < 65536 && height < 65536) {
-      headerDims = { width, height };
-    }
+  if (!sigOk) {
+    findings.push({
+      code: 'PNG_NO_SIG',
+      severity: 'error',
+      category: 'container',
+      label: 'Firma PNG inválida',
+      detail: 'Los primeros 8 bytes no corresponden al encabezado PNG estándar.',
+    });
+    return { sigOk: false, iendOk: false, headerDims: null, findings };
   }
 
-  // Standard IEND chunk: 00 00 00 00 49 45 4E 44 AE 42 60 82
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 8;
+  let chunkIndex = 0;
+  let headerDims: { width: number; height: number } | null = null;
+  let hasIdat = false;
   let iendOk = false;
-  const scanStart = Math.max(0, bytes.length - 64);
-  for (let i = bytes.length - 8; i >= scanStart; i--) {
-    if (
-      bytes[i] === 0x49 &&
-      bytes[i + 1] === 0x45 &&
-      bytes[i + 2] === 0x4e &&
-      bytes[i + 3] === 0x44 &&
-      bytes[i + 4] === 0xae &&
-      bytes[i + 5] === 0x42 &&
-      bytes[i + 6] === 0x60 &&
-      bytes[i + 7] === 0x82
-    ) {
-      iendOk = true;
+  let criticalCrcErrors = 0;
+  let metaCrcErrors = 0;
+  let firstBadCrcChunk = '';
+
+  const criticalChunks = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
+  const validBitDepthsByColor: Record<number, number[]> = {
+    0: [1, 2, 4, 8, 16],
+    2: [8, 16],
+    3: [1, 2, 4, 8],
+    4: [8, 16],
+    6: [8, 16],
+  };
+
+  while (offset + 12 <= bytes.length) {
+    const chunkLen = view.getUint32(offset, false);
+    const type = readAscii(bytes, offset + 4, 4);
+
+    if (!/^[A-Za-z]{4}$/.test(type)) {
+      findings.push({
+        code: 'PNG_INVALID_CHUNK',
+        severity: 'error',
+        category: 'encoding',
+        label: 'Bloque PNG con identificador corrupto',
+        detail: `Tipo de bloque inválido en el byte ${offset} (bloque #${chunkIndex + 1}).`,
+      });
       break;
     }
+
+    const totalChunkSize = 12 + chunkLen;
+    if (offset + totalChunkSize > bytes.length) {
+      findings.push({
+        code: 'PNG_CHUNK_TRUNCATED',
+        severity: 'error',
+        category: 'encoding',
+        label: `Bloque PNG "${type}" truncado`,
+        detail: `El bloque "${type}" declara ${chunkLen} B pero el archivo termina antes de completarlo.`,
+      });
+      break;
+    }
+
+    // Verify IEEE CRC-32 across [type (4 bytes) + data (chunkLen bytes)]
+    const expectedCrc = view.getUint32(offset + 8 + chunkLen, false);
+    const actualCrc = computeCrc32(bytes, offset + 4, 4 + chunkLen);
+    if (actualCrc !== expectedCrc) {
+      if (!firstBadCrcChunk) firstBadCrcChunk = type;
+      if (criticalChunks.has(type)) {
+        criticalCrcErrors++;
+      } else {
+        metaCrcErrors++;
+      }
+    }
+
+    const dataStart = offset + 8;
+
+    if (chunkIndex === 0) {
+      if (type !== 'IHDR' || chunkLen !== 13) {
+        findings.push({
+          code: 'PNG_IHDR_BAD',
+          severity: 'error',
+          category: 'encoding',
+          label: 'Encabezado PNG IHDR inválido',
+          detail: `El primer bloque debe ser IHDR de 13 B (encontrado "${type}" de ${chunkLen} B).`,
+        });
+      } else {
+        const w = view.getUint32(dataStart, false);
+        const h = view.getUint32(dataStart + 4, false);
+        const bitDepth = bytes[dataStart + 8];
+        const colorType = bytes[dataStart + 9];
+        const compression = bytes[dataStart + 10];
+        const filter = bytes[dataStart + 11];
+        const interlace = bytes[dataStart + 12];
+        if (w > 0 && h > 0 && w < 65536 && h < 65536) {
+          headerDims = { width: w, height: h };
+        }
+        const allowedDepths = validBitDepthsByColor[colorType];
+        if (
+          w === 0 ||
+          h === 0 ||
+          !allowedDepths ||
+          !allowedDepths.includes(bitDepth) ||
+          compression !== 0 ||
+          filter !== 0 ||
+          (interlace !== 0 && interlace !== 1)
+        ) {
+          findings.push({
+            code: 'PNG_IHDR_PARAMS_BAD',
+            severity: 'error',
+            category: 'encoding',
+            label: 'Parámetros de codificación PNG IHDR inválidos',
+            detail: `IHDR declara ${w}×${h}, profundidad ${bitDepth}, color ${colorType}, compresión ${compression}.`,
+          });
+        }
+      }
+    }
+
+    if (type === 'IDAT') hasIdat = true;
+    if (type === 'eXIf') {
+      const exifRes = validateExifTiffPayload(bytes, dataStart, chunkLen);
+      if (!exifRes.ok) {
+        findings.push({
+          code: 'PNG_EXIF_CORRUPT',
+          severity: exifRes.severity,
+          category: 'metadata',
+          label: 'Bloque de metadatos eXIf PNG dañado',
+          detail: exifRes.detail,
+        });
+      }
+    }
+    if (type === 'IEND') {
+      if (chunkLen !== 0) {
+        findings.push({
+          code: 'PNG_IEND_BAD',
+          severity: 'error',
+          category: 'container',
+          label: 'Bloque final PNG IEND con longitud corrupta',
+          detail: `IEND debe tener 0 B y declara ${chunkLen} B.`,
+        });
+      } else {
+        iendOk = true;
+      }
+      break;
+    }
+
+    offset += totalChunkSize;
+    chunkIndex++;
   }
 
-  return { sigOk, iendOk, headerDims };
-}
-
-function parseJpegHeaderDimensions(bytes: Uint8Array): { width: number; height: number } | null {
-  if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-  let offset = 2;
-  while (offset + 4 < bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset++;
-      continue;
-    }
-    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
-    if (offset >= bytes.length) break;
-    const marker = bytes[offset++];
-    if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
-    if (offset + 2 > bytes.length) break;
-    const len = (bytes[offset] << 8) | bytes[offset + 1];
-    if (len < 2 || offset + len > bytes.length) break;
-
-    // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
-    const isSof =
-      (marker >= 0xc0 && marker <= 0xc3) ||
-      (marker >= 0xc5 && marker <= 0xc7) ||
-      (marker >= 0xc9 && marker <= 0xcb) ||
-      (marker >= 0xcd && marker <= 0xcf);
-    if (isSof && len >= 7) {
-      const height = (bytes[offset + 3] << 8) | bytes[offset + 4];
-      const width = (bytes[offset + 5] << 8) | bytes[offset + 6];
-      if (width > 0 && height > 0) return { width, height };
-    }
-    offset += len;
+  if (criticalCrcErrors > 0) {
+    findings.push({
+      code: 'PNG_CRC_ERROR',
+      severity: 'error',
+      category: 'encoding',
+      label: `Checksum CRC-32 inválido en bloque PNG "${firstBadCrcChunk}"`,
+      detail: `${criticalCrcErrors} bloque(s) críticos de imagen presentan corrupción de bytes (fallo CRC-32).`,
+    });
   }
-  return null;
+  if (metaCrcErrors > 0) {
+    findings.push({
+      code: 'PNG_META_CRC_ERROR',
+      severity: 'warning',
+      category: 'metadata',
+      label: `Checksum CRC-32 inválido en metadatos PNG ("${firstBadCrcChunk}")`,
+      detail: `${metaCrcErrors} bloque(s) auxiliares o de metadatos contienen errores de integridad.`,
+    });
+  }
+  if (!hasIdat) {
+    findings.push({
+      code: 'PNG_NO_IDAT',
+      severity: 'error',
+      category: 'encoding',
+      label: 'PNG sin datos de imagen (falta IDAT)',
+      detail: 'El archivo no contiene ningún bloque IDAT comprimido.',
+    });
+  }
+  if (!iendOk) {
+    findings.push({
+      code: 'PNG_NO_IEND',
+      severity: 'error',
+      category: 'container',
+      label: 'Falta bloque final PNG (IEND)',
+      detail: 'El archivo PNG está incompleto; falta el bloque IEND y su CRC.',
+    });
+  }
+
+  if (findings.length === 0) {
+    findings.push({
+      code: 'PNG_OK',
+      severity: 'ok',
+      category: 'encoding',
+      label: `Estructura PNG y CRC-32 verificados (${chunkIndex + 1} bloques)`,
+      detail: 'Cabecera IHDR, todos los checksums CRC-32, IDAT y cierre IEND íntegros.',
+    });
+  }
+
+  return { sigOk, iendOk, headerDims, findings };
 }
 
-function checkWebpStructure(bytes: Uint8Array): { ok: boolean; detail: string } {
-  if (bytes.length < 16) return { ok: false, detail: 'Archivo WebP demasiado corto' };
+function inspectWebpDeep(bytes: Uint8Array): { ok: boolean; findings: ForensicFinding[] } {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 16) {
+    findings.push({
+      code: 'WEBP_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'Archivo WebP demasiado corto',
+      detail: `Solo tiene ${bytes.length} bytes.`,
+    });
+    return { ok: false, findings };
+  }
+
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const riffTag = readAscii(bytes, 0, 4);
+  const webpTag = readAscii(bytes, 8, 4);
+  if (riffTag !== 'RIFF' || webpTag !== 'WEBP') {
+    findings.push({
+      code: 'WEBP_HEADER_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Encabezado RIFF/WEBP inválido',
+      detail: 'La firma inicial no corresponde a un contenedor WebP.',
+    });
+    return { ok: false, findings };
+  }
+
   const riffSize = view.getUint32(4, true) + 8;
   if (bytes.length < riffSize) {
-    return {
-      ok: false,
-      detail: `WebP truncado: cabecera declara ${riffSize} B pero el archivo tiene ${bytes.length} B`,
-    };
+    findings.push({
+      code: 'WEBP_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'WebP truncado',
+      detail: `La cabecera RIFF declara ${riffSize} B pero el archivo solo tiene ${bytes.length} B.`,
+    });
   }
-  return { ok: true, detail: 'Contenedor RIFF/WEBP completo' };
+
+  let offset = 12;
+  const limit = Math.min(bytes.length, riffSize);
+  let hasImagePayload = false;
+  let chunksWalked = 0;
+
+  while (offset + 8 <= limit && chunksWalked < 256) {
+    const fourCC = readAscii(bytes, offset, 4);
+    const size = view.getUint32(offset + 4, true);
+    const dataStart = offset + 8;
+    if (dataStart + size > bytes.length) {
+      findings.push({
+        code: 'WEBP_CHUNK_TRUNCATED',
+        severity: 'error',
+        category: 'encoding',
+        label: `Sub-bloque WebP "${fourCC.trim()}" truncado`,
+        detail: `El bloque declara ${size} B pero excede el tamaño real del archivo.`,
+      });
+      break;
+    }
+
+    if (fourCC === 'VP8 ' || fourCC === 'VP8L' || fourCC === 'ANIM' || fourCC === 'ANMF') {
+      hasImagePayload = true;
+    } else if (fourCC === 'EXIF') {
+      // WebP EXIF may optionally start with "Exif\0\0"
+      const hasExifPrefix = readAscii(bytes, dataStart, 6) === 'Exif\0\0';
+      const tiffStart = hasExifPrefix ? dataStart + 6 : dataStart;
+      const tiffLen = hasExifPrefix ? size - 6 : size;
+      const exifRes = validateExifTiffPayload(bytes, tiffStart, tiffLen);
+      if (!exifRes.ok) {
+        findings.push({
+          code: 'WEBP_EXIF_CORRUPT',
+          severity: exifRes.severity,
+          category: 'metadata',
+          label: 'Metadatos EXIF corruptos en WebP',
+          detail: exifRes.detail,
+        });
+      }
+    } else if (fourCC === 'XMP ') {
+      const xmpRes = validateXmpPayload(bytes, dataStart, size);
+      if (!xmpRes.ok) {
+        findings.push({
+          code: 'WEBP_XMP_CORRUPT',
+          severity: 'warning',
+          category: 'metadata',
+          label: 'Metadatos XMP corruptos en WebP',
+          detail: xmpRes.detail,
+        });
+      }
+    }
+
+    offset = dataStart + size + (size % 2); // RIFF chunks are 2-byte aligned
+    chunksWalked++;
+  }
+
+  if (!hasImagePayload) {
+    findings.push({
+      code: 'WEBP_NO_IMAGE_CHUNK',
+      severity: 'error',
+      category: 'encoding',
+      label: 'WebP sin flujo de imagen (VP8/VP8L)',
+      detail: 'El contenedor RIFF no contiene ningún bloque de codificación de imagen válido.',
+    });
+  }
+
+  const ok = !findings.some((f) => f.severity === 'error');
+  if (findings.length === 0) {
+    findings.push({
+      code: 'WEBP_OK',
+      severity: 'ok',
+      category: 'encoding',
+      label: 'Contenedor y sub-bloques WebP íntegros',
+      detail: `RIFF/WEBP completo (${chunksWalked} bloques verificados).`,
+    });
+  }
+  return { ok, findings };
 }
 
-function checkRawTiffStructure(bytes: Uint8Array): { ok: boolean; detail: string } {
-  if (bytes.length < 16) return { ok: false, detail: 'Cabecera TIFF incompleta' };
+function inspectGifDeep(bytes: Uint8Array): { ok: boolean; findings: ForensicFinding[] } {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 14) {
+    findings.push({
+      code: 'GIF_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'Archivo GIF truncado',
+      detail: `Tamaño insuficiente (${bytes.length} B).`,
+    });
+    return { ok: false, findings };
+  }
+  const sig = readAscii(bytes, 0, 6);
+  if (sig !== 'GIF87a' && sig !== 'GIF89a') {
+    findings.push({
+      code: 'GIF_HEADER_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Cabecera GIF inválida',
+      detail: 'Se esperaba la firma GIF87a o GIF89a al inicio del archivo.',
+    });
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const w = view.getUint16(6, true);
+  const h = view.getUint16(8, true);
+  if (w === 0 || h === 0) {
+    findings.push({
+      code: 'GIF_DIMS_BAD',
+      severity: 'error',
+      category: 'encoding',
+      label: 'Dimensiones de cabecera GIF inválidas',
+      detail: `El descriptor lógico declara ${w}×${h} px.`,
+    });
+  }
+  // Check GIF trailer 0x3B at the end (allowing trailing 0x00 padding)
+  let tail = bytes.length - 1;
+  while (tail > 13 && bytes[tail] === 0x00) tail--;
+  if (bytes[tail] !== 0x3b) {
+    findings.push({
+      code: 'GIF_NO_TRAILER',
+      severity: 'error',
+      category: 'container',
+      label: 'Falta byte de cierre GIF (0x3B)',
+      detail: 'El archivo GIF está truncado antes del terminador estándar.',
+    });
+  }
+  const ok = !findings.some((f) => f.severity === 'error');
+  if (findings.length === 0) {
+    findings.push({
+      code: 'GIF_OK',
+      severity: 'ok',
+      category: 'container',
+      label: `Estructura ${sig} completa`,
+      detail: 'Cabecera, descriptor lógico y byte final 0x3B verificados.',
+    });
+  }
+  return { ok, findings };
+}
+
+function inspectBmpDeep(bytes: Uint8Array): { ok: boolean; findings: ForensicFinding[] } {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 54) {
+    findings.push({
+      code: 'BMP_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'Cabecera BMP incompleta',
+      detail: `Solo tiene ${bytes.length} B (mínimo 54 B para cabecera estándar).`,
+    });
+    return { ok: false, findings };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+    findings.push({
+      code: 'BMP_HEADER_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Firma BMP inválida',
+      detail: 'El archivo no empieza con los bytes mágicos "BM".',
+    });
+  }
+  const declaredSize = view.getUint32(2, true);
+  const pixelOffset = view.getUint32(10, true);
+  const dibSize = view.getUint32(14, true);
+  if (declaredSize > bytes.length) {
+    findings.push({
+      code: 'BMP_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'Archivo BMP truncado',
+      detail: `La cabecera declara ${declaredSize} B pero el archivo tiene ${bytes.length} B.`,
+    });
+  }
+  if (pixelOffset < 14 + dibSize || pixelOffset >= bytes.length) {
+    findings.push({
+      code: 'BMP_OFFSET_BAD',
+      severity: 'error',
+      category: 'encoding',
+      label: 'Puntero de píxeles BMP corrupto',
+      detail: `Offset de datos (${pixelOffset}) fuera de los límites del archivo.`,
+    });
+  }
+  const ok = !findings.some((f) => f.severity === 'error');
+  if (findings.length === 0) {
+    findings.push({
+      code: 'BMP_OK',
+      severity: 'ok',
+      category: 'container',
+      label: 'Cabecera y tamaño BMP verificados',
+      detail: `DIB de ${dibSize} B y offset de píxeles en byte ${pixelOffset}.`,
+    });
+  }
+  return { ok, findings };
+}
+
+function inspectRawTiffDeep(bytes: Uint8Array): { ok: boolean; findings: ForensicFinding[] } {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 16) {
+    findings.push({
+      code: 'RAW_TIFF_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Cabecera RAW/TIFF incompleta',
+      detail: `Tamaño insuficiente (${bytes.length} B).`,
+    });
+    return { ok: false, findings };
+  }
+
   const isLE = bytes[0] === 0x49 && bytes[1] === 0x49;
   const isBE = bytes[0] === 0x4d && bytes[1] === 0x4d;
   if (!isLE && !isBE) {
-    return { ok: false, detail: 'Firma de orden de bytes TIFF (II/MM) ausente o corrupta' };
+    findings.push({
+      code: 'RAW_TIFF_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Cabecera RAW/TIFF dañada',
+      detail: 'Firma de orden de bytes TIFF (II/MM) ausente o corrupta.',
+    });
+    return { ok: false, findings };
   }
+
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = view.getUint16(2, isLE);
   const validMagic = magic === 42 || magic === 0x0055 || magic === 0x4f52 || magic === 0x5352;
   if (!validMagic) {
-    return { ok: false, detail: `Identificador TIFF inválido (0x${magic.toString(16)})` };
+    findings.push({
+      code: 'RAW_TIFF_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Identificador RAW/TIFF inválido',
+      detail: `Valor mágico 0x${magic.toString(16)} no reconocido.`,
+    });
+    return { ok: false, findings };
   }
-  const ifdOffset = view.getUint32(4, isLE);
-  if (ifdOffset < 8 || ifdOffset >= bytes.length) {
-    return {
-      ok: false,
-      detail: `Puntero IFD fuera de rango (${ifdOffset} vs ${bytes.length} B)`,
-    };
+
+  let ifdOffset = view.getUint32(4, isLE);
+  if (ifdOffset < 8 || ifdOffset + 2 > bytes.length) {
+    findings.push({
+      code: 'RAW_TIFF_IFD_BAD',
+      severity: 'error',
+      category: 'metadata',
+      label: 'Puntero IFD0 RAW/TIFF fuera de rango',
+      detail: `IFD0 apunta al byte ${ifdOffset}, pero el archivo mide ${bytes.length} B.`,
+    });
+    return { ok: false, findings };
   }
-  return {
-    ok: true,
-    detail: `Estructura TIFF válida (${isLE ? 'Little-Endian II*' : 'Big-Endian MM*'}, IFD en byte ${ifdOffset})`,
-  };
+
+  // Walk IFD chain (standard TIFF magic 42) to verify IFD metadata tables & image strip/JPEG pointers
+  let ifdsChecked = 0;
+  const visitedOffsets = new Set<number>();
+  let pointerOutOfBounds = false;
+  let badIfdTable = false;
+
+  while (ifdOffset >= 8 && ifdOffset + 2 <= bytes.length && ifdsChecked < 12) {
+    if (visitedOffsets.has(ifdOffset)) break;
+    visitedOffsets.add(ifdOffset);
+
+    const entryCount = view.getUint16(ifdOffset, isLE);
+    const tableEnd = ifdOffset + 2 + entryCount * 12;
+    if (entryCount === 0 || entryCount > 1024 || tableEnd > bytes.length) {
+      badIfdTable = true;
+      findings.push({
+        code: 'RAW_TIFF_IFD_TRUNCATED',
+        severity: 'error',
+        category: 'metadata',
+        label: `Tabla de metadatos IFD #${ifdsChecked} truncada o corrupta`,
+        detail: `IFD en byte ${ifdOffset} declara ${entryCount} etiquetas que exceden el tamaño del archivo.`,
+      });
+      break;
+    }
+
+    if (magic === 42) {
+      let stripOffset = -1;
+      let stripBytes = -1;
+      let jpegOffset = -1;
+      let jpegBytes = -1;
+
+      for (let i = 0; i < entryCount; i++) {
+        const eOff = ifdOffset + 2 + i * 12;
+        const tag = view.getUint16(eOff, isLE);
+        const type = view.getUint16(eOff + 2, isLE);
+        const count = view.getUint32(eOff + 4, isLE);
+        const val = type === 3 && count === 1 ? view.getUint16(eOff + 8, isLE) : view.getUint32(eOff + 8, isLE);
+
+        if (tag === 0x0111 && count === 1) stripOffset = val;
+        else if (tag === 0x0117 && count === 1) stripBytes = val;
+        else if (tag === 0x0201 && count === 1) jpegOffset = val;
+        else if (tag === 0x0202 && count === 1) jpegBytes = val;
+      }
+
+      if (stripOffset > 0 && stripBytes > 0 && stripOffset + stripBytes > bytes.length) {
+        pointerOutOfBounds = true;
+      }
+      if (jpegOffset > 0 && jpegBytes > 0 && jpegOffset + jpegBytes > bytes.length) {
+        pointerOutOfBounds = true;
+      }
+    }
+
+    ifdsChecked++;
+    if (tableEnd + 4 <= bytes.length) {
+      const nextIfd = view.getUint32(tableEnd, isLE);
+      if (nextIfd === 0) break;
+      if (nextIfd >= bytes.length) {
+        findings.push({
+          code: 'RAW_TIFF_NEXT_IFD_BAD',
+          severity: 'warning',
+          category: 'metadata',
+          label: 'Puntero al siguiente directorio IFD fuera de rango',
+          detail: `El enlace al siguiente IFD apunta al byte ${nextIfd} (archivo de ${bytes.length} B).`,
+        });
+        break;
+      }
+      ifdOffset = nextIfd;
+    } else {
+      break;
+    }
+  }
+
+  if (pointerOutOfBounds) {
+    findings.push({
+      code: 'RAW_TIFF_DATA_TRUNCATED',
+      severity: 'error',
+      category: 'encoding',
+      label: 'Datos de imagen RAW/TIFF truncados',
+      detail: 'Los punteros StripOffsets/JPEGInterchangeFormat de los metadatos IFD apuntan más allá del final del archivo.',
+    });
+  }
+
+  const ok = !badIfdTable && !pointerOutOfBounds;
+  if (findings.length === 0) {
+    findings.push({
+      code: 'RAW_TIFF_OK',
+      severity: 'ok',
+      category: 'metadata',
+      label: `Contenedor RAW/TIFF e IFD válidos (${ifdsChecked} directorio${ifdsChecked === 1 ? '' : 's'})`,
+      detail: `Cabecera ${isLE ? 'Little-Endian II*' : 'Big-Endian MM*'} y punteros de metadatos verificados.`,
+    });
+  }
+  return { ok, findings };
 }
 
-function checkRawMp4Structure(bytes: Uint8Array): { ok: boolean; detail: string; brand: string } {
-  if (bytes.length < 16) {
-    return { ok: false, detail: 'Contenedor ISO BMFF/MP4 demasiado corto', brand: '' };
+function inspectRawRafDeep(bytes: Uint8Array): { ok: boolean; findings: ForensicFinding[] } {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 104 || readAscii(bytes, 0, 15) !== 'FUJIFILMCCD-RAW') {
+    findings.push({
+      code: 'RAW_RAF_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Cabecera Fujifilm RAF dañada',
+      detail: 'No se encontró la firma estándar "FUJIFILMCCD-RAW".',
+    });
+    return { ok: false, findings };
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const isFtyp =
-    bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
-  if (!isFtyp) {
-    return { ok: false, detail: 'Falta caja inicial ftyp del contenedor MP4/RAW', brand: '' };
+  const jpegOffset = view.getUint32(84, false);
+  const jpegLen = view.getUint32(88, false);
+  const cfaOffset = view.getUint32(100, false);
+  if (jpegOffset === 0 || jpegOffset + jpegLen > bytes.length || (cfaOffset > 0 && cfaOffset >= bytes.length)) {
+    findings.push({
+      code: 'RAW_RAF_TRUNCATED',
+      severity: 'error',
+      category: 'container',
+      label: 'Contenedor Fujifilm RAF truncado',
+      detail: `Los punteros internos de la cabecera RAF superan el tamaño del archivo (${bytes.length} B).`,
+    });
+    return { ok: false, findings };
   }
-  const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).trim();
+  findings.push({
+    code: 'RAW_RAF_OK',
+    severity: 'ok',
+    category: 'container',
+    label: 'Contenedor Fujifilm RAF íntegro',
+    detail: 'Firma FUJIFILMCCD-RAW y punteros internos de preview/CFA verificados.',
+  });
+  return { ok: true, findings };
+}
 
-  // Walk top-level boxes to check container truncation
+function inspectRawMp4Deep(bytes: Uint8Array): {
+  ok: boolean;
+  brand: string;
+  findings: ForensicFinding[];
+} {
+  const findings: ForensicFinding[] = [];
+  if (bytes.length < 16) {
+    findings.push({
+      code: 'RAW_MP4_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Contenedor RAW/MP4 incompleto',
+      detail: 'Archivo demasiado corto para contenedor ISO BMFF.',
+    });
+    return { ok: false, brand: '', findings };
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (readAscii(bytes, 4, 4) !== 'ftyp') {
+    findings.push({
+      code: 'RAW_MP4_BAD',
+      severity: 'error',
+      category: 'container',
+      label: 'Falta caja inicial ftyp en RAW/MP4',
+      detail: 'La estructura ISO BMFF (CR3/HEIC/HEIF) está corrupta al inicio.',
+    });
+    return { ok: false, brand: '', findings };
+  }
+
+  const brand = readAscii(bytes, 8, 4).trim();
   let offset = 0;
   let boxCount = 0;
-  while (offset + 8 <= bytes.length && boxCount < 128) {
+  let hasMoovOrMeta = false;
+  let truncated = false;
+
+  while (offset + 8 <= bytes.length && boxCount < 256) {
     let size = view.getUint32(offset, false);
+    const boxType = readAscii(bytes, offset + 4, 4);
     if (size === 1 && offset + 16 <= bytes.length) {
-      // 64-bit extended size (read low 32 bits safely if high is 0)
       const hi = view.getUint32(offset + 8, false);
       const lo = view.getUint32(offset + 12, false);
       size = hi === 0 ? lo : bytes.length - offset;
     } else if (size === 0) {
       size = bytes.length - offset;
     }
+
     if (size < 8 || offset + size > bytes.length) {
-      return {
-        ok: false,
-        detail: `Contenedor MP4/ISO (${brand}) truncado en la caja #${boxCount + 1} (offset ${offset})`,
-        brand,
-      };
+      truncated = true;
+      findings.push({
+        code: 'RAW_MP4_TRUNCATED',
+        severity: 'error',
+        category: 'container',
+        label: `Contenedor ISO/MP4 (${brand}) truncado`,
+        detail: `La caja "${boxType}" #${boxCount + 1} en offset ${offset} excede el tamaño del archivo.`,
+      });
+      break;
     }
+
+    if (boxType === 'moov' || boxType === 'meta') hasMoovOrMeta = true;
     offset += size;
     boxCount++;
   }
 
-  return {
-    ok: true,
-    detail: `Contenedor ISO/MP4 íntegro (marca "${brand}", ${boxCount} cajas verificadas)`,
-    brand,
-  };
+  if (!truncated && !hasMoovOrMeta) {
+    findings.push({
+      code: 'RAW_MP4_NO_META',
+      severity: 'error',
+      category: 'metadata',
+      label: `Falta caja de metadatos moov/meta (${brand})`,
+      detail: 'El contenedor ISO BMFF no incluye el árbol de metadatos necesario para decodificar la imagen.',
+    });
+  }
+
+  const ok = !findings.some((f) => f.severity === 'error');
+  if (findings.length === 0) {
+    findings.push({
+      code: 'RAW_MP4_OK',
+      severity: 'ok',
+      category: 'container',
+      label: `Contenedor ISO/MP4 (${brand}) íntegro`,
+      detail: `${boxCount} cajas verificadas con árbol de metadatos completo.`,
+    });
+  }
+  return { ok, brand, findings };
 }
 
 /**
  * Extracts the largest complete embedded JPEG stream (`FF D8 FF ... FF D9`)
- * inside a RAW TIFF or MP4/CR3 container.
+ * inside a RAW TIFF, RAF, or MP4/CR3 container.
  */
 export function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | null {
   let bestStart = -1;
   let bestEnd = -1;
   let bestLen = 0;
 
-  // Limit search to first 24 MB to keep large RAW files snappy
   const maxScan = Math.min(bytes.length - 4, 24 * 1024 * 1024);
 
   for (let i = 12; i < maxScan; i++) {
     if (bytes[i] === 0xff && bytes[i + 1] === 0xd8 && bytes[i + 2] === 0xff) {
-      // Verify marker byte after FF D8 FF is a standard JPEG marker (E0..EF, DB, C0, C4)
       const m = bytes[i + 3];
       if (
         (m >= 0xe0 && m <= 0xef) ||
@@ -321,7 +1475,6 @@ export function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | nul
         m === 0xc4 ||
         m === 0xfe
       ) {
-        // Find matching FF D9 (scan ahead up to 12 MB)
         const searchEnd = Math.min(bytes.length - 1, i + 12 * 1024 * 1024);
         for (let j = i + 4; j < searchEnd; j++) {
           if (bytes[j] === 0xff && bytes[j + 1] === 0xd9) {
@@ -331,7 +1484,6 @@ export function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | nul
               bestStart = i;
               bestEnd = j + 2;
             }
-            // Jump past this embedded JPEG stream
             i = j + 1;
             break;
           }
@@ -349,7 +1501,6 @@ export function extractLargestEmbeddedJpeg(bytes: Uint8Array): ArrayBuffer | nul
 async function decodeImageSource(
   blob: Blob
 ): Promise<{ source: CanvasImageSource; width: number; height: number; cleanup: () => void } | null> {
-  // Prefer createImageBitmap for speed & non-DOM decoding
   if (typeof createImageBitmap === 'function') {
     try {
       const bitmap = await createImageBitmap(blob);
@@ -476,12 +1627,10 @@ function analyzeHorizontalBands(
     rowStd[y] = std;
     rowChroma[y] = avgChroma;
 
-    // A row is flat/gray if horizontal stdDev is tiny AND (low saturation OR ultra-flat solid fill)
     const isGrayOrFlat = (std < 3.5 && avgChroma < 10) || std < 1.3;
     rowFlat[y] = isGrayOrFlat ? 1 : 0;
   }
 
-  // Require consecutive flat rows to also share almost identical luminance (true solid strip, not smooth gradient)
   const solidStripFlag = new Uint8Array(h);
   let flatCount = 0;
   let bestRunLen = 0;
@@ -508,7 +1657,6 @@ function analyzeHorizontalBands(
     bestRunStart = curRunStart;
   }
 
-  // Mark rows inside qualifying contiguous runs (>= 6% of height)
   let runStart = 0;
   while (runStart < h) {
     if (rowFlat[runStart] === 0) {
@@ -538,7 +1686,6 @@ function analyzeHorizontalBands(
   const bandStartPercent = Math.round((bestRunStart / h) * 100);
   const bandEndPercent = Math.round(((bestRunStart + bestRunLen) / h) * 100);
 
-  // Downsample row stats into 48 clean bins for the forensic profile chart
   const bins = 48;
   const profile: RowProfileBin[] = [];
   for (let b = 0; b < bins; b++) {
@@ -603,7 +1750,9 @@ export async function analyzePhotoFile(
 ): Promise<PhotoFileRecord> {
   const bytes = new Uint8Array(buffer);
   const ext = getExtension(entry.name);
-  const format = detectFormat(bytes, ext);
+  const magicFormat = detectMagicFormat(bytes);
+  const extFormat = expectedFormatFromExtension(ext);
+  const format: ImageFormatKind = magicFormat ?? extFormat;
   const findings: ForensicFinding[] = [];
   const sha256 = await computeSha256Hex(buffer);
 
@@ -611,144 +1760,177 @@ export async function analyzePhotoFile(
   let rawContainerOk: boolean | null = null;
   let embeddedPreviewFound: boolean | null = null;
   let decodeBlob: Blob | null = null;
-  let fallbackDims: { width: number; height: number } | null = null;
+  let headerDims: { width: number; height: number } | null = null;
 
+  // 1. Empty / trivially tiny file
   if (bytes.length < 32) {
     findings.push({
       code: 'FILE_TOO_SMALL',
       severity: 'error',
+      category: 'container',
       label: 'Archivo vacío o truncado',
       detail: `Solo contiene ${bytes.length} bytes.`,
     });
+  } else {
+    // 2. Dead / zero-filled bad sector check
+    const fillCheck = checkConstantFillFile(bytes);
+    if (fillCheck.isDead) {
+      findings.push({
+        code: 'DEAD_SECTOR_FILL',
+        severity: 'error',
+        category: 'encoding',
+        label: `Archivo relleno de bytes 0x${fillCheck.fillByte.toString(16).toUpperCase().padStart(2, '0')}`,
+        detail: 'Más del 98 % del archivo son bytes repetidos sin datos reales de imagen (sectores vacíos o recuperación fallida).',
+      });
+    }
   }
 
+  // 3. Extension vs real binary signature mismatch
+  if (
+    config.checkMetadataHeaders &&
+    magicFormat &&
+    extFormat !== 'DESCONOCIDO' &&
+    magicFormat !== extFormat
+  ) {
+    findings.push({
+      code: 'FORMAT_EXT_MISMATCH',
+      severity: 'warning',
+      category: 'metadata',
+      label: `Extensión .${ext} no coincide con la firma real (${magicFormat})`,
+      detail: `El nombre termina en .${ext}, pero el encabezado binario corresponde a formato ${magicFormat}.`,
+    });
+  } else if (!magicFormat && bytes.length >= 32 && extFormat !== 'DESCONOCIDO') {
+    findings.push({
+      code: 'UNKNOWN_MAGIC_HEADER',
+      severity: 'error',
+      category: 'container',
+      label: `Firma binaria irreconocible para .${ext}`,
+      detail: 'Los primeros bytes del archivo no coinciden con ninguna cabecera de imagen válida.',
+    });
+  }
+
+  // 4. Format-specific deep binary, metadata & encoding checks
   if (format === 'JPEG') {
-    const jpegCheck = checkJpegEof(bytes);
-    fallbackDims = parseJpegHeaderDimensions(bytes);
-    if (!jpegCheck.soiOk) {
-      eofMarkerOk = false;
-      findings.push({
-        code: 'JPG_NO_SOI',
-        severity: 'error',
-        label: 'Falta cabecera JPEG (FF D8)',
-        detail: 'El inicio del archivo no coincide con una firma JPEG válida.',
-      });
-    } else if (!jpegCheck.eoiOk) {
-      eofMarkerOk = false;
-      findings.push({
-        code: 'JPG_NO_EOI',
-        severity: 'error',
-        label: 'Falta fin de archivo JPEG (FF D9)',
-        detail: 'El flujo JPEG está truncado antes del marcador de cierre FF D9.',
-      });
-    } else {
-      eofMarkerOk = true;
-      findings.push({
-        code: 'JPG_OK',
-        severity: 'ok',
-        label: 'Marcadores JPEG íntegros (FF D8 · FF D9)',
-        detail:
-          jpegCheck.trailingZeros > 0
-            ? `Cierre FF D9 presente (${jpegCheck.trailingZeros} bytes de relleno final).`
-            : 'Cabecera y fin de archivo FF D9 verificados.',
-      });
-    }
+    const report = inspectJpegDeep(bytes, false);
+    eofMarkerOk = report.soiOk && report.eoiOk;
+    headerDims = report.headerDims;
+    findings.push(...report.findings);
     decodeBlob = new Blob([buffer], { type: 'image/jpeg' });
   } else if (format === 'PNG') {
-    const pngCheck = checkPngStructure(bytes);
-    fallbackDims = pngCheck.headerDims;
-    if (!pngCheck.sigOk) {
-      eofMarkerOk = false;
-      findings.push({
-        code: 'PNG_NO_SIG',
-        severity: 'error',
-        label: 'Firma PNG inválida',
-        detail: 'Los primeros 8 bytes no corresponden al encabezado PNG.',
-      });
-    } else if (!pngCheck.iendOk) {
-      eofMarkerOk = false;
-      findings.push({
-        code: 'PNG_NO_IEND',
-        severity: 'error',
-        label: 'Falta bloque final PNG (IEND)',
-        detail: 'El archivo PNG está incompleto; falta el bloque IEND y su CRC.',
-      });
-    } else {
-      eofMarkerOk = true;
-      findings.push({
-        code: 'PNG_OK',
-        severity: 'ok',
-        label: 'Estructura PNG completa (IEND verificado)',
-        detail: 'Cabecera PNG y bloque final IEND presentes.',
-      });
-    }
+    const report = inspectPngDeep(bytes);
+    eofMarkerOk = report.sigOk && report.iendOk;
+    headerDims = report.headerDims;
+    findings.push(...report.findings);
     decodeBlob = new Blob([buffer], { type: 'image/png' });
   } else if (format === 'WEBP') {
-    const webp = checkWebpStructure(bytes);
-    eofMarkerOk = webp.ok;
-    findings.push({
-      code: webp.ok ? 'WEBP_OK' : 'WEBP_TRUNCATED',
-      severity: webp.ok ? 'ok' : 'error',
-      label: webp.ok ? 'Contenedor WebP completo' : 'WebP truncado',
-      detail: webp.detail,
-    });
+    const report = inspectWebpDeep(bytes);
+    eofMarkerOk = report.ok;
+    findings.push(...report.findings);
     decodeBlob = new Blob([buffer], { type: 'image/webp' });
+  } else if (format === 'GIF') {
+    const report = inspectGifDeep(bytes);
+    eofMarkerOk = report.ok;
+    findings.push(...report.findings);
+    decodeBlob = new Blob([buffer], { type: 'image/gif' });
+  } else if (format === 'BMP') {
+    const report = inspectBmpDeep(bytes);
+    eofMarkerOk = report.ok;
+    findings.push(...report.findings);
+    decodeBlob = new Blob([buffer], { type: 'image/bmp' });
   } else if (format === 'RAW-TIFF') {
-    const tiff = checkRawTiffStructure(bytes);
-    rawContainerOk = tiff.ok;
-    findings.push({
-      code: tiff.ok ? 'RAW_TIFF_OK' : 'RAW_TIFF_BAD',
-      severity: tiff.ok ? 'ok' : 'error',
-      label: tiff.ok ? 'Contenedor RAW/TIFF válido' : 'Cabecera RAW/TIFF dañada',
-      detail: tiff.detail,
-    });
+    const report = inspectRawTiffDeep(bytes);
+    rawContainerOk = report.ok;
+    findings.push(...report.findings);
 
     const embedded = extractLargestEmbeddedJpeg(bytes);
     if (embedded) {
       embeddedPreviewFound = true;
-      findings.push({
-        code: 'RAW_PREVIEW_OK',
-        severity: 'ok',
-        label: 'Preview JPEG embebido extraído',
-        detail: `Vista previa interna JPEG de ${Math.round(embedded.byteLength / 1024)} KB decodificada.`,
-      });
+      const previewReport = inspectJpegDeep(new Uint8Array(embedded), true);
+      const previewIssues = previewReport.findings.filter((f) => f.severity !== 'ok');
+      if (previewIssues.length > 0) {
+        findings.push(...previewIssues);
+      } else {
+        findings.push({
+          code: 'RAW_PREVIEW_OK',
+          severity: 'ok',
+          category: 'encoding',
+          label: 'Preview JPEG embebido verificado',
+          detail: `Vista previa interna JPEG de ${Math.round(embedded.byteLength / 1024)} KB íntegra.`,
+        });
+      }
       decodeBlob = new Blob([embedded], { type: 'image/jpeg' });
     } else {
       embeddedPreviewFound = false;
       findings.push({
         code: 'RAW_NO_PREVIEW',
         severity: 'warning',
+        category: 'container',
         label: 'Sin preview JPEG embebido',
         detail: 'No se encontró un flujo JPEG completo (FF D8...FF D9) dentro del RAW.',
       });
-      // Attempt native decode anyway (e.g., standard TIFF in Safari or future browsers)
       decodeBlob = new Blob([buffer], { type: 'image/tiff' });
     }
-  } else if (format === 'RAW-MP4') {
-    const mp4 = checkRawMp4Structure(bytes);
-    rawContainerOk = mp4.ok;
-    findings.push({
-      code: mp4.ok ? 'RAW_MP4_OK' : 'RAW_MP4_BAD',
-      severity: mp4.ok ? 'ok' : 'error',
-      label: mp4.ok ? 'Contenedor RAW/MP4 (ftyp) válido' : 'Contenedor RAW/MP4 dañado',
-      detail: mp4.detail,
-    });
+  } else if (format === 'RAW-RAF') {
+    const report = inspectRawRafDeep(bytes);
+    rawContainerOk = report.ok;
+    findings.push(...report.findings);
 
     const embedded = extractLargestEmbeddedJpeg(bytes);
     if (embedded) {
       embeddedPreviewFound = true;
-      findings.push({
-        code: 'RAW_PREVIEW_OK',
-        severity: 'ok',
-        label: 'Preview JPEG embebido extraído',
-        detail: `Vista previa JPEG interna de ${Math.round(embedded.byteLength / 1024)} KB localizada.`,
-      });
+      const previewReport = inspectJpegDeep(new Uint8Array(embedded), true);
+      const previewIssues = previewReport.findings.filter((f) => f.severity !== 'ok');
+      if (previewIssues.length > 0) {
+        findings.push(...previewIssues);
+      } else {
+        findings.push({
+          code: 'RAW_PREVIEW_OK',
+          severity: 'ok',
+          category: 'encoding',
+          label: 'Preview JPEG embebido verificado',
+          detail: `Vista previa interna de ${Math.round(embedded.byteLength / 1024)} KB íntegra.`,
+        });
+      }
       decodeBlob = new Blob([embedded], { type: 'image/jpeg' });
     } else {
       embeddedPreviewFound = false;
       findings.push({
         code: 'RAW_NO_PREVIEW',
         severity: 'warning',
+        category: 'container',
+        label: 'Sin preview JPEG embebido',
+        detail: 'No se encontró vista previa JPEG dentro del archivo Fujifilm RAF.',
+      });
+      decodeBlob = new Blob([buffer]);
+    }
+  } else if (format === 'RAW-MP4') {
+    const report = inspectRawMp4Deep(bytes);
+    rawContainerOk = report.ok;
+    findings.push(...report.findings);
+
+    const embedded = extractLargestEmbeddedJpeg(bytes);
+    if (embedded) {
+      embeddedPreviewFound = true;
+      const previewReport = inspectJpegDeep(new Uint8Array(embedded), true);
+      const previewIssues = previewReport.findings.filter((f) => f.severity !== 'ok');
+      if (previewIssues.length > 0) {
+        findings.push(...previewIssues);
+      } else {
+        findings.push({
+          code: 'RAW_PREVIEW_OK',
+          severity: 'ok',
+          category: 'encoding',
+          label: 'Preview JPEG embebido verificado',
+          detail: `Vista previa JPEG interna de ${Math.round(embedded.byteLength / 1024)} KB íntegra.`,
+        });
+      }
+      decodeBlob = new Blob([embedded], { type: 'image/jpeg' });
+    } else {
+      embeddedPreviewFound = false;
+      findings.push({
+        code: 'RAW_NO_PREVIEW',
+        severity: 'warning',
+        category: 'container',
         label: 'Sin preview JPEG embebido',
         detail: 'El contenedor ISO/MP4 no expone una vista previa JPEG decodificable.',
       });
@@ -758,10 +1940,10 @@ export async function analyzePhotoFile(
     decodeBlob = new Blob([buffer]);
   }
 
-  // Decode visual bitmap
+  // 5. Visual pixel decoding & anomaly analysis
   let decodesOk = false;
-  let width = fallbackDims?.width ?? 0;
-  let height = fallbackDims?.height ?? 0;
+  let width = headerDims?.width ?? 0;
+  let height = headerDims?.height ?? 0;
   let dHash: string | null = null;
   let dHashTop: string | null = null;
   let bandAnalysis: BandAnalysisResult | null = null;
@@ -774,6 +1956,22 @@ export async function analyzePhotoFile(
         decodesOk = true;
         width = decoded.width;
         height = decoded.height;
+
+        // Verify decoded bitmap dimensions match binary SOF/IHDR header (allowing 90°/270° EXIF rotation swap)
+        if (headerDims) {
+          const exactMatch = headerDims.width === width && headerDims.height === height;
+          const rotatedMatch = headerDims.width === height && headerDims.height === width;
+          if (!exactMatch && !rotatedMatch) {
+            findings.push({
+              code: 'HEADER_DIMS_MISMATCH',
+              severity: 'error',
+              category: 'encoding',
+              label: 'Dimensiones de cabecera no coinciden con los píxeles',
+              detail: `La cabecera declara ${headerDims.width}×${headerDims.height} px pero el decodificador obtuvo ${width}×${height} px.`,
+            });
+          }
+        }
+
         dHash = computeDHashFromCanvas(decoded.source, width, height, false);
         dHashTop = computeDHashFromCanvas(decoded.source, width, height, true);
         bandAnalysis = analyzeHorizontalBands(
@@ -788,6 +1986,7 @@ export async function analyzePhotoFile(
           findings.push({
             code: 'FLAT_GRAY_BAND',
             severity: 'warning',
+            category: 'visual',
             label: `Franja horizontal plana/gris (${bandAnalysis.largestContiguousPercent}%)`,
             detail: `Detectada banda uniforme entre el ${bandAnalysis.bandStartPercent}% y el ${bandAnalysis.bandEndPercent}% de la altura.`,
           });
@@ -795,21 +1994,48 @@ export async function analyzePhotoFile(
           findings.push({
             code: 'DECODE_OK',
             severity: 'ok',
+            category: 'visual',
             label: 'Decodificación visual sin franjas anómalas',
             detail: `${width} × ${height} px renderizados correctamente.`,
           });
+        }
+
+        // Possible thumbnail / low-resolution preview alert
+        if (config.detectPossibleThumbnails) {
+          const maxEdge = Math.max(width, height);
+          const sizeKb = Math.round((bytes.length / 1024) * 10) / 10;
+          const lowRes = maxEdge <= config.thumbnailMaxEdgePx;
+          const lowWeight = bytes.length <= config.thumbnailMaxSizeKb * 1024;
+          if (lowRes || lowWeight) {
+            const reasons: string[] = [];
+            if (lowRes) {
+              reasons.push(`lado máx. ${maxEdge} px ≤ ${config.thumbnailMaxEdgePx} px`);
+            }
+            if (lowWeight) {
+              reasons.push(`peso ${sizeKb} KB ≤ ${config.thumbnailMaxSizeKb} KB`);
+            }
+            findings.push({
+              code: 'POSSIBLE_THUMBNAIL',
+              severity: 'warning',
+              category: 'metadata',
+              label: `Posible miniatura (${width}×${height} px · ${sizeKb} KB)`,
+              detail: `Por debajo del umbral configurado (${reasons.join(' y ')}). Puede ser una vista previa o caché en vez de la foto original.`,
+            });
+          }
         }
       } finally {
         decoded.cleanup();
       }
     } else {
       decodesOk = false;
-      // For RAW containers without embedded preview, if container itself is valid, mark warning rather than hard decode crash
       const isValidRawWithoutPreview =
-        (format === 'RAW-TIFF' || format === 'RAW-MP4') && rawContainerOk === true && embeddedPreviewFound === false;
+        (format === 'RAW-TIFF' || format === 'RAW-MP4' || format === 'RAW-RAF') &&
+        rawContainerOk === true &&
+        embeddedPreviewFound === false;
       findings.push({
         code: isValidRawWithoutPreview ? 'RAW_UNPREVIEWABLE' : 'DECODE_FAIL',
         severity: isValidRawWithoutPreview ? 'warning' : 'error',
+        category: 'visual',
         label: isValidRawWithoutPreview
           ? 'RAW sin vista previa decodificable en navegador'
           : 'Error al decodificar la imagen',
@@ -820,11 +2046,26 @@ export async function analyzePhotoFile(
     }
   }
 
-  // Final health verdict
-  const hasError = findings.some((f) => f.severity === 'error');
-  const hasWarning = findings.some((f) => f.severity === 'warning');
+  // If metadata header checks are disabled, exclude optional EXIF/XMP/ICC metadata findings (keeping POSSIBLE_THUMBNAIL controlled by its own toggle)
+  const effectiveFindings = config.checkMetadataHeaders
+    ? findings
+    : findings.filter(
+        (f) =>
+          f.category !== 'metadata' ||
+          f.code === 'POSSIBLE_THUMBNAIL' ||
+          f.code === 'RAW_TIFF_IFD_BAD' ||
+          f.code === 'RAW_TIFF_IFD_TRUNCATED' ||
+          f.code === 'RAW_MP4_NO_META'
+      );
+
+  // Final health verdict combining metadata, encoding, container & visual layers
+  const hasError = effectiveFindings.some((f) => f.severity === 'error');
+  const hasWarning = effectiveFindings.some((f) => f.severity === 'warning');
   let health: HealthStatus = 'sana';
-  if (hasError || (!decodesOk && !(rawContainerOk === true && embeddedPreviewFound === false))) {
+  if (
+    hasError ||
+    (!decodesOk && !(rawContainerOk === true && embeddedPreviewFound === false))
+  ) {
     health = 'dañada';
   } else if (hasWarning || bandAnalysis?.hasSuspiciousBand) {
     health = 'sospechosa';
@@ -847,7 +2088,7 @@ export async function analyzePhotoFile(
     rawContainerOk,
     embeddedPreviewFound,
     health,
-    findings,
+    findings: effectiveFindings,
     bandAnalysis,
     sha256,
     dHash,

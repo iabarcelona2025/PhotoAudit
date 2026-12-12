@@ -52,8 +52,20 @@ export function findMatchesForBackupCandidate(
 
   const hits: LiveMatchHit[] = [];
   const candidateNormName = normalizeBaseName(candidate.name);
+  const candidateMaxEdge = Math.max(candidate.width, candidate.height);
 
   for (const problem of problemPhotos) {
+    // Reject tiny downgraded thumbnails when both dimensions are known
+    const problemMaxEdge = Math.max(problem.width, problem.height);
+    if (
+      candidateMaxEdge > 0 &&
+      problemMaxEdge > 0 &&
+      config.minReplacementScalePercent > 0 &&
+      candidateMaxEdge < problemMaxEdge * (config.minReplacementScalePercent / 100)
+    ) {
+      continue;
+    }
+
     // 1. Exact SHA-256 (unlikely if damaged, but check first)
     if (candidate.sha256 && problem.sha256 && candidate.sha256 === problem.sha256) {
       hits.push({ problemPhoto: problem, matchMethod: 'sha256', hammingDistance: 0 });

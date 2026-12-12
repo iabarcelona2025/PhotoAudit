@@ -1,4 +1,5 @@
 import {
+  FindingCategory,
   HealthStatus,
   ReplacementMatchMethod,
   ReplacementStatus,
@@ -34,6 +35,21 @@ export function formatHealthLabel(health: HealthStatus): string {
       return 'Sospechosa';
     case 'dañada':
       return 'Dañada';
+  }
+}
+
+export function formatFindingCategory(category?: FindingCategory): string {
+  switch (category) {
+    case 'metadata':
+      return 'Metadatos';
+    case 'encoding':
+      return 'Codificación';
+    case 'container':
+      return 'Contenedor';
+    case 'visual':
+      return 'Visual';
+    default:
+      return 'Análisis';
   }
 }
 

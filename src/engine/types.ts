@@ -10,7 +10,10 @@ export type ImageFormatKind =
   | 'BMP'
   | 'RAW-TIFF'
   | 'RAW-MP4'
+  | 'RAW-RAF'
   | 'DESCONOCIDO';
+
+export type FindingCategory = 'metadata' | 'encoding' | 'container' | 'visual';
 
 export type ReplacementMatchMethod =
   | 'sha256'
@@ -27,6 +30,7 @@ export type ReplacementStatus =
 export interface ForensicFinding {
   code: string;
   severity: 'ok' | 'warning' | 'error';
+  category?: FindingCategory;
   label: string;
   detail: string;
 }
@@ -88,9 +92,14 @@ export interface ReplacementCandidate {
 
 export interface ScanConfig {
   flatBandMinPercent: number;
+  detectPossibleThumbnails: boolean;
+  thumbnailMaxEdgePx: number;
+  thumbnailMaxSizeKb: number;
+  checkMetadataHeaders: boolean;
   matchByFilename: boolean;
   maxDHashDistance: number;
   maxTopDHashDistance: number;
+  minReplacementScalePercent: number;
 }
 
 export interface ScanProgress {

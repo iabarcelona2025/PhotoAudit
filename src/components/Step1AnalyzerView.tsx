@@ -10,6 +10,8 @@ import {
   FlaskConical,
   FolderOpen,
   HardDrive,
+  RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -23,6 +25,7 @@ import {
 } from '../engine/csvExport';
 import {
   formatBytes,
+  formatFindingCategory,
   formatHealthLabel,
   formatResolution,
   formatResolutionCompact,
@@ -38,14 +41,18 @@ import {
 import { RowProfileChart } from './RowProfileChart';
 
 type AnalyzerFilter = 'problems' | 'damaged' | 'suspect' | 'healthy' | 'all';
+type ProblemListScope = 'all' | 'damaged' | 'suspect';
 
 interface Step1AnalyzerViewProps {
   sourceLabel: string | null;
+  canRescan: boolean;
   photos: PhotoFileRecord[];
   config: ScanConfig;
   progress: ScanProgress;
   errorBanner: string | null;
   onUpdateConfig: (patch: Partial<ScanConfig>) => void;
+  onResetConfig: () => void;
+  onRescan: () => void;
   onSelectUniversalFiles: (files: FileList) => void;
   onSelectNativeFolder: () => void;
   onLoadSimulation: () => void;
@@ -62,11 +69,14 @@ function healthColor(health: HealthStatus): string {
 
 export function Step1AnalyzerView({
   sourceLabel,
+  canRescan,
   photos,
   config,
   progress,
   errorBanner,
   onUpdateConfig,
+  onResetConfig,
+  onRescan,
   onSelectUniversalFiles,
   onSelectNativeFolder,
   onLoadSimulation,
@@ -78,8 +88,9 @@ export function Step1AnalyzerView({
   const [filter, setFilter] = useState<AnalyzerFilter>('problems');
   const [search, setSearch] = useState('');
   const [listFormat, setListFormat] = useState<ProblemListFormat>('names');
-  const [onlyDamagedInList, setOnlyDamagedInList] = useState(false);
+  const [listScope, setListScope] = useState<ProblemListScope>('all');
   const [copied, setCopied] = useState(false);
+  const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
   const [inspectedPhoto, setInspectedPhoto] = useState<PhotoFileRecord | null>(null);
 
   const isScanning = progress.phase === 'listing' || progress.phase === 'analyzing';
@@ -105,15 +116,23 @@ export function Step1AnalyzerView({
   }, [photos]);
 
   const problemPhotosForList = useMemo(() => {
-    return photos.filter((p) =>
-      onlyDamagedInList ? p.health === 'dañada' : p.health === 'dañada' || p.health === 'sospechosa'
-    );
-  }, [photos, onlyDamagedInList]);
+    return photos.filter((p) => {
+      if (listScope === 'damaged') return p.health === 'dañada';
+      if (listScope === 'suspect') return p.health === 'sospechosa';
+      return p.health === 'dañada' || p.health === 'sospechosa';
+    });
+  }, [photos, listScope]);
 
   const problemListText = useMemo(
     () => buildProblemListText(problemPhotosForList, listFormat),
     [problemPhotosForList, listFormat]
   );
+
+  const formatListEntry = (photo: PhotoFileRecord): string => {
+    if (listFormat === 'names') return photo.name;
+    if (listFormat === 'paths') return photo.relativePath;
+    return `${photo.relativePath} — ${formatHealthLabel(photo.health)}: ${primaryErrorReason(photo.findings)}`;
+  };
 
   const filteredPhotos = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -148,6 +167,20 @@ export function Step1AnalyzerView({
       window.setTimeout(() => setCopied(false), 2200);
     } catch {
       onToast('No se pudo acceder al portapapeles; puedes seleccionar el texto y copiarlo.');
+    }
+  };
+
+  const handleCopySingleItem = async (photo: PhotoFileRecord) => {
+    const line = formatListEntry(photo);
+    try {
+      await navigator.clipboard.writeText(line);
+      setCopiedItemId(photo.id);
+      onToast(`Copiado: ${photo.name}`);
+      window.setTimeout(() => {
+        setCopiedItemId((curr) => (curr === photo.id ? null : curr));
+      }, 1800);
+    } catch {
+      onToast('No se pudo copiar al portapapeles.');
     }
   };
 
@@ -200,11 +233,17 @@ export function Step1AnalyzerView({
               Analizador de fotos con errores
             </h1>
             <p className="text-sm leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
-              Elige una carpeta de tu ordenador o disco externo para comprobar cada foto (JPG, PNG,
-              WebP y RAW como CR2, CR3, NEF, ARW o DNG): verifica decodificación, fin de archivo (
-              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">FF D9</span> /{' '}
-              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">IEND</span>),
-              estructura RAW con vista previa embebida y franjas horizontales grises.
+              Elige una carpeta de tu ordenador o disco externo para auditar cada foto (JPG, PNG,
+              WebP, GIF, BMP y RAW como CR2, CR3, NEF, ARW, DNG o RAF): inspecciona encabezados y
+              metadatos (<span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">EXIF</span>,{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">XMP</span>,{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">ICC</span>,{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">IFD</span>),
+              codificación interna (flujo Huffman,{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">CRC-32</span>, cierre{' '}
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">FF D9</span>/
+              <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">IEND</span>), franjas
+              grises y posibles miniaturas.
             </p>
           </div>
 
@@ -246,30 +285,158 @@ export function Step1AnalyzerView({
           </div>
         </div>
 
-        {/* Sensitivity bar */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
-          <div className="flex flex-wrap items-center gap-3 text-[#5A6270] dark:text-[#9BA1AE]">
-            <label htmlFor="step1-band-slider" className="font-medium text-[#14171F] dark:text-[#F1F3F5]">
-              Sensibilidad franja gris/plana:
-            </label>
-            <input
-              id="step1-band-slider"
-              type="range"
-              min={6}
-              max={40}
-              step={2}
-              value={config.flatBandMinPercent}
-              onChange={(e) => onUpdateConfig({ flatBandMinPercent: Number(e.target.value) })}
-              className="w-32 accent-[#2563EB]"
-            />
-            <span className="font-mono tabular-nums text-[#14171F] dark:text-[#F1F3F5]">
-              ≥ {config.flatBandMinPercent}% de altura
-            </span>
+        {/* Tunable Forensic Parameters & Logical Scales */}
+        <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            {/* 1. Gray / Flat Band Tolerance */}
+            <div className="space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="step1-band-slider"
+                  className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
+                >
+                  Tolerancia franja gris / plana
+                </label>
+                <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                  ≥ {config.flatBandMinPercent} %
+                </span>
+              </div>
+              <input
+                id="step1-band-slider"
+                type="range"
+                min={5}
+                max={45}
+                step={1}
+                value={config.flatBandMinPercent}
+                onChange={(e) => onUpdateConfig({ flatBandMinPercent: Number(e.target.value) })}
+                className="w-full accent-[#2563EB]"
+              />
+              <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                <span>5 % Estricto</span>
+                <span>12 % Normal</span>
+                <span>25 %</span>
+                <span>45 % Grave</span>
+              </div>
+            </div>
+
+            {/* 2. Possible Thumbnail / Low-Res Alert */}
+            <div className="space-y-2.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  <input
+                    type="checkbox"
+                    checked={config.detectPossibleThumbnails}
+                    onChange={(e) =>
+                      onUpdateConfig({ detectPossibleThumbnails: e.target.checked })
+                    }
+                    className="accent-[#2563EB]"
+                  />
+                  Alerta de posible miniatura
+                </span>
+                <span className="font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  {config.detectPossibleThumbnails ? 'Activa' : 'Inactiva'}
+                </span>
+              </label>
+
+              <div className={`space-y-2 ${config.detectPossibleThumbnails ? '' : 'opacity-45'}`}>
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <label htmlFor="step1-thumb-px">Lado máximo</label>
+                    <span className="font-mono font-medium tabular-nums text-[#14171F] dark:text-[#E2E6EE]">
+                      ≤ {config.thumbnailMaxEdgePx} px
+                    </span>
+                  </div>
+                  <input
+                    id="step1-thumb-px"
+                    type="range"
+                    disabled={!config.detectPossibleThumbnails}
+                    min={200}
+                    max={1200}
+                    step={40}
+                    value={config.thumbnailMaxEdgePx}
+                    onChange={(e) => onUpdateConfig({ thumbnailMaxEdgePx: Number(e.target.value) })}
+                    className="w-full accent-[#2563EB]"
+                  />
+                  <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                    <span>200 px</span>
+                    <span>600 px Estándar</span>
+                    <span>1200 px</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <label htmlFor="step1-thumb-kb">Peso mínimo sospechoso</label>
+                    <span className="font-mono font-medium tabular-nums text-[#14171F] dark:text-[#E2E6EE]">
+                      ≤ {config.thumbnailMaxSizeKb} KB
+                    </span>
+                  </div>
+                  <input
+                    id="step1-thumb-kb"
+                    type="range"
+                    disabled={!config.detectPossibleThumbnails}
+                    min={10}
+                    max={200}
+                    step={5}
+                    value={config.thumbnailMaxSizeKb}
+                    onChange={(e) => onUpdateConfig({ thumbnailMaxSizeKb: Number(e.target.value) })}
+                    className="w-full accent-[#2563EB]"
+                  />
+                  <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                    <span>10 KB</span>
+                    <span>35 KB Miniatura</span>
+                    <span>200 KB</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Metadata Headers & Encoding Verification */}
+            <div className="flex flex-col justify-between space-y-2.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <div className="space-y-2">
+                <label className="flex cursor-pointer items-start gap-2 font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  <input
+                    type="checkbox"
+                    checked={config.checkMetadataHeaders}
+                    onChange={(e) => onUpdateConfig({ checkMetadataHeaders: e.target.checked })}
+                    className="mt-0.5 accent-[#2563EB]"
+                  />
+                  <span>Encabezados de metadatos (EXIF, XMP, ICC y extensión)</span>
+                </label>
+                <p className="text-[11px] leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
+                  Los errores graves de codificación (marcadores JPEG, flujo Huffman, CRC-32 PNG,
+                  sectores a cero y estructura RAW) se verifican siempre.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {canRescan && (
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={onRescan}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Reanalizar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={onResetConfig}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#5A6270] hover:text-[#14171F] disabled:opacity-50 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restablecer
+                </button>
+              </div>
+            </div>
           </div>
 
-          <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-            Modo solo lectura · Ningún archivo se modifica ni se sube a internet
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+            <span>Modo solo lectura · Ningún archivo se modifica ni se sube a internet</span>
+          </div>
         </div>
       </section>
 
@@ -330,39 +497,43 @@ export function Step1AnalyzerView({
           {/* Next Step Banner + Problem Filename List */}
           {counts.problems > 0 ? (
             <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Left: Copyable / Downloadable List of Problematic Filenames */}
+              {/* Left: Vertical Single-Column List of Erroneous / Suspect / Damaged Filenames */}
               <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-8">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-semibold text-[#14171F] dark:text-[#F1F3F5]">
-                      Lista de ficheros con problemas ({problemPhotosForList.length})
+                      Listado vertical de ficheros con problemas ({problemPhotosForList.length})
                     </h2>
                     <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-                      Copia o guarda los nombres exactos de las fotos dañadas o sospechosas.
+                      Una columna en vertical con las fotos dañadas y sospechosas; puedes copiarlas
+                      o exportarlas a .txt y .csv.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={problemPhotosForList.length === 0}
                       onClick={() => void handleCopyList()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40 whitespace-nowrap"
                     >
                       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                       {copied ? 'Copiada' : 'Copiar lista'}
                     </button>
                     <button
                       type="button"
+                      disabled={problemPhotosForList.length === 0}
                       onClick={handleDownloadTxt}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] disabled:opacity-40 dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D] whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" />
                       .txt
                     </button>
                     <button
                       type="button"
+                      disabled={problemPhotosForList.length === 0}
                       onClick={() => handleDownloadCsv(problemPhotosForList, 'con_errores')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] disabled:opacity-40 dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D] whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" />
                       .csv
@@ -370,9 +541,38 @@ export function Step1AnalyzerView({
                   </div>
                 </div>
 
-                {/* Format switches */}
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="inline-flex rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-0.5 dark:border-[#282B33] dark:bg-[#121316]">
+                {/* Scope & Format switches */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                  <div
+                    role="tablist"
+                    aria-label="Filtrar listado vertical"
+                    className="inline-flex flex-wrap rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-0.5 dark:border-[#282B33] dark:bg-[#121316]"
+                  >
+                    {(
+                      [
+                        ['all', `Todas (${counts.problems})`],
+                        ['damaged', `Dañadas (${counts.damaged})`],
+                        ['suspect', `Sospechosas (${counts.suspect})`],
+                      ] as Array<[ProblemListScope, string]>
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={listScope === key}
+                        onClick={() => setListScope(key)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap tabular-nums transition-colors ${
+                          listScope === key
+                            ? 'bg-[#FFFFFF] text-[#14171F] shadow-xs dark:bg-[#262930] dark:text-[#F1F3F5]'
+                            : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="inline-flex flex-wrap rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-0.5 dark:border-[#282B33] dark:bg-[#121316]">
                     {(
                       [
                         ['names', 'Solo nombres'],
@@ -394,25 +594,74 @@ export function Step1AnalyzerView({
                       </button>
                     ))}
                   </div>
-
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-                    <input
-                      type="checkbox"
-                      checked={onlyDamagedInList}
-                      onChange={(e) => setOnlyDamagedInList(e.target.checked)}
-                      className="accent-[#2563EB]"
-                    />
-                    Solo dañadas ({counts.damaged})
-                  </label>
                 </div>
 
-                <textarea
-                  readOnly
-                  value={problemListText}
-                  rows={Math.min(8, Math.max(3, problemPhotosForList.length))}
-                  aria-label="Lista de nombres de ficheros con problemas"
-                  className="w-full resize-y rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3 font-mono text-xs leading-relaxed text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#282B33] dark:bg-[#121316] dark:text-[#E2E6EE]"
-                />
+                {/* Vertical single-column list */}
+                <div className="max-h-96 overflow-y-auto rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#121316]">
+                  {problemPhotosForList.length === 0 ? (
+                    <p className="px-4 py-6 text-center text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                      No hay ficheros en esta categoría.
+                    </p>
+                  ) : (
+                    <ol
+                      aria-label="Listado vertical de ficheros con problemas"
+                      className="divide-y divide-[#E2E5EC] dark:divide-[#23262D]"
+                    >
+                      {problemPhotosForList.map((photo, idx) => {
+                        const isItemCopied = copiedItemId === photo.id;
+                        const entryText = formatListEntry(photo);
+                        return (
+                          <li
+                            key={photo.id}
+                            className="group flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-[#ECEFF4] dark:hover:bg-[#1B1E24]"
+                          >
+                            <span className="w-7 shrink-0 text-right font-mono text-[11px] text-[#8A92A0] tabular-nums select-none dark:text-[#6B7280]">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+
+                            <span
+                              className="min-w-0 flex-1 break-all font-mono text-xs text-[#14171F] select-text dark:text-[#E2E6EE]"
+                              title={photo.relativePath}
+                            >
+                              {entryText}
+                            </span>
+
+                            <span
+                              className={`shrink-0 text-[11px] font-medium whitespace-nowrap select-none ${healthColor(photo.health)}`}
+                            >
+                              {formatHealthLabel(photo.health)}
+                            </span>
+
+                            <div className="flex shrink-0 items-center gap-1 opacity-70 transition-opacity group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopySingleItem(photo)}
+                                title="Copiar nombre"
+                                aria-label={`Copiar ${photo.name}`}
+                                className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#2A2E38] dark:hover:text-[#F1F3F5]"
+                              >
+                                {isItemCopied ? (
+                                  <Check className="h-3.5 w-3.5 text-[#16A34A] dark:text-[#4ADE80]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInspectedPhoto(photo)}
+                                title="Inspeccionar foto"
+                                aria-label={`Inspeccionar ${photo.name}`}
+                                className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#2A2E38] dark:hover:text-[#F1F3F5]"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+                </div>
               </div>
 
               {/* Right: Call to action to Step 2 (Connect second disk) */}
@@ -692,6 +941,9 @@ export function Step1AnalyzerView({
                       <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A] dark:text-[#4ADE80]" />
                     )}
                     <div>
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[#5A6270] dark:text-[#9BA1AE]">
+                        {formatFindingCategory(f.category)} ·{' '}
+                      </span>
                       <span className="font-medium text-[#14171F] dark:text-[#F1F3F5]">
                         {f.label}
                       </span>

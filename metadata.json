@@ -1,0 +1,6 @@
+{
+  "name": "Comparador de fotos · Recuperación LAB vs MI",
+  "description": "Aplicación local en el navegador para auditar y comparar carpetas de recuperación fotográfica LAB frente a copias previas MI mediante File System Access API, detección de corrupción binaria y bandas grises, cuarentena segura sin borrado en LAB y exportación CSV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

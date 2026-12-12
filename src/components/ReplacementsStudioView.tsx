@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -191,6 +191,21 @@ export function ReplacementsStudioView({
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
   const [primaryUrl, setPrimaryUrl] = useState<string | null>(null);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
+  const [justReplacedId, setJustReplacedId] = useState<string | null>(null);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+
+  const clearPendingAutoAdvance = () => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearPendingAutoAdvance();
+    };
+  }, []);
 
   const visibleList = useMemo(
     () =>
@@ -263,6 +278,14 @@ export function ReplacementsStudioView({
       activeMatch.replacementPhoto.name.trim().toLowerCase()
     : false;
 
+  const isVisuallyReplaced =
+    Boolean(activeMatch) &&
+    (activeMatch!.status === 'replaced_on_disk' || justReplacedId === activeMatch!.id);
+
+  const displayedPrimaryUrl = isVisuallyReplaced
+    ? (backupUrl ?? activeMatch?.replacementPhoto.thumbnailUrl ?? primaryUrl)
+    : primaryUrl;
+
   const selectNextInList = (
     currentId: string,
     action: 'confirm' | 'discard' | 'replace'
@@ -296,6 +319,19 @@ export function ReplacementsStudioView({
         onSelectMatch(remaining[Math.min(idx, remaining.length - 1)].id);
       }
     }
+  };
+
+  const selectNextInListRef = useRef(selectNextInList);
+  selectNextInListRef.current = selectNextInList;
+
+  const showReplacedAndAdvance = (matchId: string) => {
+    clearPendingAutoAdvance();
+    setJustReplacedId(matchId);
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      setJustReplacedId((curr) => (curr === matchId ? null : curr));
+      selectNextInListRef.current(matchId, 'replace');
+    }, 850);
   };
 
   const exportableMatches = useMemo(() => {
@@ -662,7 +698,11 @@ export function ReplacementsStudioView({
                     />
                     <button
                       type="button"
-                      onClick={() => onSelectMatch(m.id)}
+                      onClick={() => {
+                        clearPendingAutoAdvance();
+                        setJustReplacedId(null);
+                        onSelectMatch(m.id);
+                      }}
                       className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
                       <div className="h-10 w-12 shrink-0 overflow-hidden rounded bg-[#181A1F]">
@@ -803,13 +843,13 @@ export function ReplacementsStudioView({
                         className="absolute inset-0 h-full w-full object-contain"
                       />
                     )}
-                    {primaryUrl && (
+                    {displayedPrimaryUrl && (
                       <div
                         className="absolute inset-0 overflow-hidden"
                         style={{ clipPath: `inset(0 ${100 - curtainPos}% 0 0)` }}
                       >
                         <img
-                          src={primaryUrl}
+                          src={displayedPrimaryUrl}
                           alt={activeMatch.problemPhoto.relativePath}
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-contain"
@@ -835,9 +875,10 @@ export function ReplacementsStudioView({
                   <CompareCard
                     label={`Dispositivo 1 · Con error (${primaryLabel ?? 'Principal'})`}
                     record={activeMatch.problemPhoto}
-                    imageUrl={primaryUrl}
+                    imageUrl={displayedPrimaryUrl}
                     zoom100={zoom100}
                     filenameExactMatch={isExactFilenameMatch}
+                    replacedVisual={isVisuallyReplaced}
                   />
                   <CompareCard
                     label={`Dispositivo 2 · Repuesto sano (${activeMatch.backupSourceLabel})`}
@@ -868,10 +909,11 @@ export function ReplacementsStudioView({
                         disabled={busyMatchId === activeMatch.id || Boolean(batchProgress)}
                         onClick={async () => {
                           if (canWriteDirect || supportsDirectoryPicker()) {
+                            const targetId = activeMatch.id;
                             const ok = await onReplaceOnDisk(activeMatch, keepQuarantineBackup);
                             if (ok) {
                               setShowReplacePanel(false);
-                              selectNextInList(activeMatch.id, 'replace');
+                              showReplacedAndAdvance(targetId);
                             }
                           } else {
                             setShowReplacePanel((open) => !open);
@@ -894,6 +936,8 @@ export function ReplacementsStudioView({
                         Boolean(batchProgress)
                       }
                       onClick={() => {
+                        clearPendingAutoAdvance();
+                        setJustReplacedId(null);
                         onConfirmMatch(activeMatch.id);
                         selectNextInList(activeMatch.id, 'confirm');
                       }}
@@ -911,6 +955,8 @@ export function ReplacementsStudioView({
                         Boolean(batchProgress)
                       }
                       onClick={() => {
+                        clearPendingAutoAdvance();
+                        setJustReplacedId(null);
                         onDiscardMatch(activeMatch.id);
                         selectNextInList(activeMatch.id, 'discard');
                       }}
@@ -1025,12 +1071,13 @@ export function ReplacementsStudioView({
                         <button
                           type="button"
                           onClick={() => {
+                            const targetId = activeMatch.id;
                             onMarkReplacedManually(
-                              activeMatch.id,
+                              targetId,
                               `Sustituida manualmente por ${activeMatch.replacementPhoto.name}`
                             );
                             setShowReplacePanel(false);
-                            selectNextInList(activeMatch.id, 'replace');
+                            showReplacedAndAdvance(targetId);
                           }}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
                         >
@@ -1073,15 +1120,18 @@ function CompareCard({
   imageUrl,
   zoom100,
   filenameExactMatch,
+  replacedVisual = false,
 }: {
   label: string;
   record: PhotoFileRecord;
   imageUrl: string | null;
   zoom100: boolean;
   filenameExactMatch: boolean;
+  replacedVisual?: boolean;
 }) {
-  const healthCls =
-    record.health === 'sana'
+  const healthCls = replacedVisual
+    ? 'text-[#16A34A] dark:text-[#4ADE80]'
+    : record.health === 'sana'
       ? 'text-[#16A34A] dark:text-[#4ADE80]'
       : record.health === 'sospechosa'
         ? 'text-[#D97706] dark:text-[#FBBF24]'
@@ -1106,14 +1156,14 @@ function CompareCard({
           </p>
         </div>
         <span className={`text-xs font-semibold shrink-0 ${healthCls}`}>
-          {formatHealthLabel(record.health)}
+          {replacedVisual ? 'Sustituida' : formatHealthLabel(record.health)}
         </span>
       </div>
 
       <div
-        className={`photo-canvas-bg flex h-[300px] w-full shrink-0 items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
+        className={`photo-canvas-bg relative flex h-[300px] w-full shrink-0 items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
           zoom100 ? 'overflow-auto' : 'overflow-hidden'
-        }`}
+        } ${replacedVisual ? 'ring-2 ring-inset ring-[#16A34A] dark:ring-[#4ADE80]' : ''}`}
       >
         {imageUrl ? (
           <img
@@ -1127,6 +1177,12 @@ function CompareCard({
             <FileWarning className="h-7 w-7 text-[#DC2626]" />
             <span>No decodificable</span>
           </div>
+        )}
+        {replacedVisual && (
+          <span className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-[#16A34A]/95 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
+            <Check className="h-3.5 w-3.5" />
+            Sustituida
+          </span>
         )}
       </div>
 

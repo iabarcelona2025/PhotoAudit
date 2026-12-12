@@ -35,6 +35,7 @@ import {
   formatHealthLabel,
   formatResolution,
   formatResolutionCompact,
+  isWindowsPath,
   primaryErrorReason,
   sanitizeRootPath,
 } from '../engine/format';
@@ -134,15 +135,33 @@ export function Step1AnalyzerView({
   );
 
   const detectedSubfolders = useMemo(() => {
-    const dirs = new Set<string>();
+    const map = new Map<string, { total: number; problems: number }>();
     for (const p of photos) {
       const idx = p.relativePath.lastIndexOf('/');
       if (idx > 0) {
-        dirs.add(p.relativePath.slice(0, idx));
+        const dir = p.relativePath.slice(0, idx);
+        const cur = map.get(dir) ?? { total: 0, problems: 0 };
+        cur.total += 1;
+        if (p.health !== 'sana') cur.problems += 1;
+        map.set(dir, cur);
       }
     }
-    return Array.from(dirs).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [photos]);
+    const base = fullFolderPath ?? (sourceLabel ? `/${sourceLabel}/` : '/');
+    const winStyle = isWindowsPath(base);
+    const sep = winStyle ? '\\' : '/';
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'es'))
+      .map(([relDir, stats]) => {
+        const normalizedRel = winStyle ? relDir.replace(/\//g, '\\') : relDir;
+        const cleanBase = base.endsWith(sep) ? base : `${base}${sep}`;
+        return {
+          relDir,
+          fullDir: `${cleanBase}${normalizedRel}${sep}`,
+          total: stats.total,
+          problems: stats.problems,
+        };
+      });
+  }, [photos, fullFolderPath, sourceLabel]);
 
   const problemPhotosForList = useMemo(() => {
     return photos.filter((p) => {
@@ -368,13 +387,6 @@ export function Step1AnalyzerView({
                   >
                     {fullFolderPath}
                   </p>
-                  {detectedSubfolders.length > 0 && (
-                    <p className="break-all font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                      Subcarpetas ({detectedSubfolders.length}):{' '}
-                      {detectedSubfolders.slice(0, 6).map((d) => `${d}/`).join(' · ')}
-                      {detectedSubfolders.length > 6 ? ` · +${detectedSubfolders.length - 6} más` : ''}
-                    </p>
-                  )}
                 </div>
               </div>
 
@@ -398,6 +410,34 @@ export function Step1AnalyzerView({
                 </button>
               </div>
             </div>
+
+            {detectedSubfolders.length > 0 && (
+              <div className="space-y-1 border-t border-[#2563EB]/15 pt-2.5 dark:border-[#3B82F6]/20">
+                <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                  Todas las subcarpetas detectadas ({detectedSubfolders.length}):
+                </p>
+                <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+                  {detectedSubfolders.map((sub) => (
+                    <div
+                      key={sub.relDir}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E5EC]/80 bg-[#FFFFFF]/80 px-2.5 py-1 font-mono text-[11px] dark:border-[#282B33] dark:bg-[#121316]/80"
+                    >
+                      <span className="break-all text-[#14171F] select-text dark:text-[#E2E6EE]">
+                        {sub.fullDir}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                        {sub.total} {sub.total === 1 ? 'foto' : 'fotos'}
+                        {sub.problems > 0 && (
+                          <span className="ml-1.5 font-semibold text-[#DC2626] dark:text-[#F87171]">
+                            · {sub.problems} con error
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1.5 border-t border-[#2563EB]/15 pt-2.5 dark:border-[#3B82F6]/20">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -435,7 +475,7 @@ export function Step1AnalyzerView({
                       const clean = sanitizeRootPath(e.target.value);
                       if (clean !== e.target.value) onChangeRootPath(clean);
                     }}
-                    placeholder={`Pega la ruta completa (Windows: Ctrl+Mayús+C -> D:\\Fotos\\${sourceLabel} · Mac: ⌥⌘C)`}
+                    placeholder={`Ej. D:\\Subcarpeta1\\Subcarpeta2\\${sourceLabel} (Windows: Ctrl+Mayús+C · Mac: ⌥⌘C)`}
                     className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                   <button
@@ -449,7 +489,7 @@ export function Step1AnalyzerView({
                 </div>
               </div>
               <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-                Por seguridad, los navegadores ocultan la letra de unidad (<span className="font-mono">C:\</span>, <span className="font-mono">D:\</span>…) y carpetas padre: elige la unidad o pulsa <strong>Pegar ruta</strong> tras usar <em>Copiar como ruta de acceso</em> (<span className="font-mono">Ctrl+Mayús+C</span> en Windows / <span className="font-mono">⌥⌘C</span> en Mac).
+                Por seguridad, el navegador oculta la letra de unidad (<span className="font-mono">C:\</span>, <span className="font-mono">D:\</span>…) y cualquier carpeta <strong>por encima</strong> de la elegida; las subcarpetas <strong>dentro</strong> de ella sí se listan todas arriba automáticamente. Para añadir las carpetas padre, pega la ruta con <strong>Pegar ruta</strong> (<span className="font-mono">Ctrl+Mayús+C</span> en Windows / <span className="font-mono">⌥⌘C</span> en Mac).
               </p>
             </div>
           </div>

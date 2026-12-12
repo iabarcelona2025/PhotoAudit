@@ -1,4 +1,4 @@
-import { getExtension, joinSafePath } from './fsAdapter';
+import { joinSafePath } from './fsAdapter';
 import {
   DirectoryAdapter,
   PhotoFileRecord,
@@ -142,11 +142,11 @@ async function resolveUniquePath(
 }
 
 /**
- * Safe direct replacement when BOTH primary and backup folders were opened with
- * a writable adapter (Native showDirectoryPicker or Simulation):
- * 1. Copies damaged photo into <PRIMARY>/_cuarentena/<relPath> and verifies byte size
- * 2. Writes healthy replacement photo from backup into <PRIMARY>
- * Never deletes the damaged photo without verified quarantine backup.
+ * Complete automatic replacement on disk:
+ * 1. Locates the damaged photo inside the destination folder (supports root folder or direct subfolder)
+ * 2. Optionally backs up the damaged photo into <PRIMARY>/_cuarentena/<relPath> and verifies byte size
+ * 3. Copies the healthy replacement photo directly into the damaged photo's folder with the EXACT SAME filename
+ * 4. Verifies the written file size matches the healthy source byte-for-byte
  */
 export async function executeSafeReplacementOnDisk(
   match: ReplacementCandidate,
@@ -156,20 +156,43 @@ export async function executeSafeReplacementOnDisk(
 ): Promise<string> {
   if (!primaryAdapter.canWrite) {
     throw new Error(
-      'La carpeta principal se abrió en modo solo lectura. Usa el diálogo de guardado, el comando de Terminal o abre la carpeta con permisos de escritura.'
+      'La carpeta principal no tiene permiso de escritura. Concede acceso a la carpeta destino para sustituir automáticamente.'
     );
   }
 
-  const badPath = match.problemPhoto.relativePath;
+  const badRelPath = joinSafePath(match.problemPhoto.relativePath);
+  const badFileNameOnly = joinSafePath(match.problemPhoto.name);
   const goodPath = match.replacementPhoto.relativePath;
+
+  // Locate exact target file inside the selected destination folder
+  let resolvedBadPath = badRelPath;
+  let badExists = await primaryAdapter.exists(badRelPath);
+  if (!badExists && badFileNameOnly !== badRelPath) {
+    const existsAtRoot = await primaryAdapter.exists(badFileNameOnly);
+    if (existsAtRoot) {
+      resolvedBadPath = badFileNameOnly;
+      badExists = true;
+    }
+  }
+
+  if (
+    !badExists &&
+    primaryAdapter.kind === 'native' &&
+    primaryAdapter.label.toLowerCase() !== match.problemPhoto.sourceLabel.toLowerCase()
+  ) {
+    throw new Error(
+      `La carpeta elegida ("${primaryAdapter.label}") no contiene "${match.problemPhoto.relativePath}". Selecciona la carpeta "${match.problemPhoto.sourceLabel}".`
+    );
+  }
+
   let quarantineTarget: string | null = null;
 
   // Step 1 (optional, ON by default): Backup damaged file into _cuarentena/ and verify
-  if (keepQuarantineBackup) {
-    const badBuf = await primaryAdapter.readFileBuffer(badPath);
+  if (keepQuarantineBackup && badExists) {
+    const badBuf = await primaryAdapter.readFileBuffer(resolvedBadPath);
     quarantineTarget = await resolveUniquePath(
       primaryAdapter,
-      joinSafePath(QUARANTINE_DIR, badPath)
+      joinSafePath(QUARANTINE_DIR, resolvedBadPath)
     );
     await primaryAdapter.writeFileBuffer(quarantineTarget, badBuf);
     const verifiedQ = await primaryAdapter.getFileSize(quarantineTarget);
@@ -178,21 +201,11 @@ export async function executeSafeReplacementOnDisk(
     }
   }
 
-  // Step 2: Write healthy replacement into primary folder replacing the damaged file
+  // Step 2: Copy healthy photo directly into the bad photo's folder with the EXACT SAME filename
   const goodBuf = await backupAdapter.readFileBuffer(goodPath);
-  const badExt = getExtension(match.problemPhoto.name);
-  const goodExt = getExtension(match.replacementPhoto.name);
+  await primaryAdapter.writeFileBuffer(resolvedBadPath, goodBuf);
 
-  let finalTarget = joinSafePath(badPath);
-  const extChanged = badExt !== goodExt && goodExt.length > 0;
-  if (extChanged) {
-    const dot = finalTarget.lastIndexOf('.');
-    const base = dot > 0 ? finalTarget.slice(0, dot) : finalTarget;
-    finalTarget = await resolveUniquePath(primaryAdapter, `${base}.${goodExt}`);
-  }
-
-  await primaryAdapter.writeFileBuffer(finalTarget, goodBuf);
-  const verifiedNew = await primaryAdapter.getFileSize(finalTarget);
+  const verifiedNew = await primaryAdapter.getFileSize(resolvedBadPath);
   if (verifiedNew !== goodBuf.byteLength) {
     throw new Error(
       quarantineTarget
@@ -201,11 +214,8 @@ export async function executeSafeReplacementOnDisk(
     );
   }
 
-  if (extChanged && finalTarget !== joinSafePath(badPath)) {
-    await primaryAdapter.deleteFile(badPath);
-  }
-
   return quarantineTarget
-    ? `Copiada y sustituida (respaldo en ${quarantineTarget})`
-    : `Copiada y sustituida directamente en ${finalTarget}`;
+    ? `Foto buena copiada y sustituida como "${resolvedBadPath}" (respaldo en ${quarantineTarget})`
+    : `Foto buena copiada y sustituida directamente como "${resolvedBadPath}"`;
 }
+

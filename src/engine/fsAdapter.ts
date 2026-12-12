@@ -42,7 +42,14 @@ declare global {
 }
 
 export function supportsDirectoryPicker(): boolean {
-  return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+  if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') {
+    return false;
+  }
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
 }
 
 export function getExtension(filename: string): string {
@@ -308,6 +315,10 @@ export class NativeDirectoryAdapter implements DirectoryAdapter {
   }
 
   async writeFileBuffer(relativePath: string, data: ArrayBuffer): Promise<void> {
+    const ok = await ensureReadWritePermission(this.root);
+    if (!ok) {
+      throw new Error(`El navegador denegó el permiso de escritura en "${this.label}".`);
+    }
     const { fileHandle } = await this.resolveFileHandle(relativePath, true);
     const writable = await fileHandle.createWritable();
     try {
@@ -318,6 +329,10 @@ export class NativeDirectoryAdapter implements DirectoryAdapter {
   }
 
   async deleteFile(relativePath: string): Promise<void> {
+    const ok = await ensureReadWritePermission(this.root);
+    if (!ok) {
+      throw new Error(`El navegador denegó el permiso de escritura en "${this.label}".`);
+    }
     const segments = sanitizePathSegments(relativePath);
     const fileName = segments[segments.length - 1];
     let dir = this.root;

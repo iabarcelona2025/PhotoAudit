@@ -32,7 +32,7 @@ import {
   formatReplacementStatus,
   formatResolution,
 } from '../engine/format';
-import { getExtension, supportsDirectoryPicker } from '../engine/fsAdapter';
+import { supportsDirectoryPicker } from '../engine/fsAdapter';
 import {
   DirectoryAdapter,
   PhotoFileRecord,
@@ -75,14 +75,7 @@ function shellQuote(val: string): string {
 }
 
 function resolveTargetFilename(match: ReplacementCandidate): string {
-  const badName = match.problemPhoto.name;
-  const badExt = getExtension(badName);
-  const goodExt = getExtension(match.replacementPhoto.name);
-  if (goodExt && badExt && badExt !== goodExt) {
-    const dot = badName.lastIndexOf('.');
-    return `${dot > 0 ? badName.slice(0, dot) : badName}.${goodExt}`;
-  }
-  return badName;
+  return match.problemPhoto.name;
 }
 
 function buildSingleCopyReplaceCommand(
@@ -91,7 +84,28 @@ function buildSingleCopyReplaceCommand(
   backupRootPaths: Record<string, string>,
   keepQuarantine: boolean
 ): string {
-  const cleanPrimaryRoot = (primaryLabel ?? 'CARPETA_PRINCIPAL').replace(/\/+$/, '');
+  const rawPrimary = (primaryLabel ?? 'CARPETA_PRINCIPAL').trim();
+  const isWin = /^[a-zA-Z]:/.test(rawPrimary) || rawPrimary.includes('\\');
+
+  if (isWin) {
+    const pBase = rawPrimary.replace(/[\\/]+$/, '');
+    const backupPrefix = backupRootPaths[match.backupSourceLabel] ?? '';
+    const bBase = composeDisplayFolderPath(backupPrefix, match.backupSourceLabel).replace(
+      /[\\/]+$/,
+      ''
+    );
+    const srcWin = `${bBase}\\${match.replacementPhoto.relativePath.replace(/\//g, '\\')}`;
+    const badRelWin = match.problemPhoto.relativePath.replace(/\//g, '\\');
+    const destWin = `${pBase}\\${badRelWin}`;
+    if (keepQuarantine) {
+      const qWin = `${pBase}\\${QUARANTINE_DIR}\\${badRelWin}`;
+      const qDir = qWin.slice(0, qWin.lastIndexOf('\\'));
+      return `mkdir "${qDir}" 2>nul & copy /Y "${destWin}" "${qWin}" && copy /Y "${srcWin}" "${destWin}"`;
+    }
+    return `copy /Y "${srcWin}" "${destWin}"`;
+  }
+
+  const cleanPrimaryRoot = rawPrimary.replace(/\/+$/, '');
   const primaryBase = cleanPrimaryRoot.startsWith('/')
     ? cleanPrimaryRoot
     : `/RUTA/A/${cleanPrimaryRoot.replace(/^\/+/, '')}`;
@@ -614,7 +628,7 @@ export function ReplacementsStudioView({
                         type="button"
                         disabled={busyMatchId === activeMatch.id}
                         onClick={() => {
-                          if (canWriteDirect) {
+                          if (canWriteDirect || supportsDirectoryPicker()) {
                             void onReplaceOnDisk(activeMatch, keepQuarantineBackup);
                           } else {
                             setShowReplacePanel((open) => !open);
@@ -688,7 +702,10 @@ export function ReplacementsStudioView({
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="space-y-0.5">
                           <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
-                            Copiar la foto buena a la carpeta de la mala y sustituirla
+                            Este navegador bloquea la sustitución automática directa en disco
+                          </p>
+                          <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                            Para que la app copie y sustituya automáticamente en 1 clic sin intervención manual, ábrela en <strong>Chrome</strong> o <strong>Edge</strong> (en Brave/Safari/Firefox el navegador impide escribir en carpetas locales).
                           </p>
                           <p className="font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
                             Origen (buena):{' '}

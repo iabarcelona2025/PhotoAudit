@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BellRing,
   CheckCircle2,
+  ClipboardPaste,
   FlaskConical,
   FolderOpen,
   HardDrive,
@@ -11,12 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  applyDriveLetterToRootPath,
   composeDisplayFolderPath,
+  extractDriveLetter,
   formatBytes,
   formatHealthLabel,
   formatMatchMethodLabel,
   formatResolutionCompact,
   primaryErrorReason,
+  sanitizeRootPath,
 } from '../engine/format';
 import { supportsDirectoryPicker } from '../engine/fsAdapter';
 import {
@@ -246,22 +250,71 @@ export function Step2BackupHunterView({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-3 dark:border-[#3B82F6]/20">
-                <label
-                  htmlFor="step2-root-path"
-                  className="shrink-0 text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
-                >
-                  Ruta raíz de {latestBackup} (opcional):
-                </label>
-                <input
-                  id="step2-root-path"
-                  type="text"
-                  value={backupRootPaths[latestBackup] ?? ''}
-                  onChange={(e) => onChangeBackupRootPath(latestBackup, e.target.value)}
-                  placeholder={`Pega la ruta completa (en Mac: ⌥⌘C en Finder), ej. /Volumes/Disco2/${latestBackup}`}
-                  className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
-                />
-              </div>
+              {(() => {
+                const currentBackupRoot = backupRootPaths[latestBackup] ?? '';
+                const driveLetter = extractDriveLetter(currentBackupRoot);
+                const letters = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Z'];
+                const handlePasteBackupRoot = async () => {
+                  try {
+                    const text = sanitizeRootPath(await navigator.clipboard.readText());
+                    if (text) onChangeBackupRootPath(latestBackup, text);
+                  } catch {
+                    // Clipboard permission denied; user can paste manually with Ctrl+V / Cmd+V
+                  }
+                };
+                return (
+                  <div className="flex flex-col gap-2 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center dark:border-[#3B82F6]/20">
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <label
+                        htmlFor="step2-drive-letter"
+                        className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
+                      >
+                        Unidad ({latestBackup}):
+                      </label>
+                      <select
+                        id="step2-drive-letter"
+                        value={driveLetter}
+                        onChange={(e) =>
+                          onChangeBackupRootPath(
+                            latestBackup,
+                            applyDriveLetterToRootPath(currentBackupRoot, e.target.value)
+                          )
+                        }
+                        className="rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2 py-1 font-mono text-xs font-medium text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                      >
+                        <option value="">Sin letra</option>
+                        {letters.map((letter) => (
+                          <option key={letter} value={letter}>
+                            {letter}:\
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <input
+                        id="step2-root-path"
+                        type="text"
+                        value={currentBackupRoot}
+                        onChange={(e) => onChangeBackupRootPath(latestBackup, e.target.value)}
+                        onBlur={(e) => {
+                          const clean = sanitizeRootPath(e.target.value);
+                          if (clean !== e.target.value) onChangeBackupRootPath(latestBackup, clean);
+                        }}
+                        placeholder={`Pega la ruta completa (Windows: Ctrl+Mayús+C -> E:\\Respaldo\\${latestBackup} · Mac: ⌥⌘C)`}
+                        className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handlePasteBackupRoot()}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#F6F7F9] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                      >
+                        <ClipboardPaste className="h-3 w-3" />
+                        Pegar ruta
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}

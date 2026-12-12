@@ -1627,10 +1627,10 @@ function analyzeHorizontalBands(
     rowStd[y] = std;
     rowChroma[y] = avgChroma;
 
-    // Detect only uniform neutral GRAY bands (typical of JPEG/decoder corruption),
-    // explicitly excluding black/near-black zones (< 45), blown-out white (> 232),
-    // and saturated colored bands (avgChroma >= 12).
-    const isGrayRow = std < 3.5 && avgChroma < 12 && mean >= 45 && mean <= 232;
+    // Detect uniform GRAY bands (both neutral and slightly tinted gray from JPEG/decoder corruption),
+    // explicitly excluding black/near-black zones (< 42), blown-out white (> 232),
+    // and saturated colored bands (avgChroma >= 28).
+    const isGrayRow = std < 3.5 && avgChroma < 28 && mean >= 42 && mean <= 232;
     rowFlat[y] = isGrayRow ? 1 : 0;
   }
 

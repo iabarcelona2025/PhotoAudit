@@ -12,6 +12,7 @@ import { composeDisplayFolderPath } from './engine/format';
 import {
   BrowserFileListAdapter,
   pickNativeDirectory,
+  supportsDirectoryPicker,
   VirtualDirectoryAdapter,
 } from './engine/fsAdapter';
 import {
@@ -602,12 +603,33 @@ export default function App() {
   const handleReplaceOnDisk = useCallback(
     async (match: ReplacementCandidate, keepQuarantineBackup = true) => {
       const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
-      if (!primaryAdapter || !backupAdapter) return;
+      if (!backupAdapter) {
+        showToast(
+          `No está conectado el disco origen "${match.backupSourceLabel}". Vuelve a seleccionarlo en el Paso 2.`,
+          'error'
+        );
+        return;
+      }
+
       setBusyMatchId(match.id);
       try {
+        let targetPrimary = primaryAdapter;
+        if (!targetPrimary || !targetPrimary.canWrite) {
+          if (!supportsDirectoryPicker()) {
+            showToast(
+              'Tu navegador actual bloquea la escritura directa en disco. Usa Chrome o Edge para sustitución automática en 1 clic.',
+              'error'
+            );
+            return;
+          }
+          const nativeAdapter = await pickNativeDirectory('photoaudit-primary-dir');
+          setPrimaryAdapter(nativeAdapter);
+          targetPrimary = nativeAdapter;
+        }
+
         const note = await executeSafeReplacementOnDisk(
           match,
-          primaryAdapter,
+          targetPrimary,
           backupAdapter,
           keepQuarantineBackup
         );
@@ -620,10 +642,11 @@ export default function App() {
         );
         showToast(
           keepQuarantineBackup
-            ? 'Foto buena copiada y sustituida (respaldo guardado en _cuarentena/).'
-            : 'Foto buena copiada y sustituida en destino.'
+            ? `Sustituida automáticamente "${match.problemPhoto.name}" (respaldo en _cuarentena/).`
+            : `Sustituida automáticamente "${match.problemPhoto.name}" en su carpeta.`
         );
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         showToast(
           err instanceof Error ? err.message : 'Error al sustituir el archivo en disco.',
           'error'

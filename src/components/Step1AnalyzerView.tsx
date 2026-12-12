@@ -26,14 +26,17 @@ import {
   triggerTextDownload,
 } from '../engine/csvExport';
 import {
+  applyDriveLetterToRootPath,
   composeDisplayFolderPath,
   composeFullFilePath,
+  extractDriveLetter,
   formatBytes,
   formatFindingCategory,
   formatHealthLabel,
   formatResolution,
   formatResolutionCompact,
   primaryErrorReason,
+  sanitizeRootPath,
 } from '../engine/format';
 import { supportsDirectoryPicker } from '../engine/fsAdapter';
 import {
@@ -233,17 +236,32 @@ export function Step1AnalyzerView({
 
   const handlePasteRootPath = async () => {
     try {
-      const text = (await navigator.clipboard.readText()).trim();
+      const text = sanitizeRootPath(await navigator.clipboard.readText());
       if (!text) {
-        onToast('El portapapeles está vacío. En Finder pulsa ⌥⌘C sobre la carpeta.');
+        onToast(
+          'El portapapeles está vacío. En Windows pulsa Ctrl+Mayús+C («Copiar como ruta de acceso») o en Mac ⌥⌘C.'
+        );
         return;
       }
       onChangeRootPath(text);
       onToast('Ruta completa aplicada.');
     } catch {
-      onToast('No se pudo leer el portapapeles; pega la ruta con ⌘V en el campo.');
+      onToast('No se pudo leer el portapapeles; pega la ruta con Ctrl+V / ⌘V en el campo.');
     }
   };
+
+  const handleCopyFullFolderPath = async () => {
+    if (!fullFolderPath) return;
+    try {
+      await navigator.clipboard.writeText(fullFolderPath);
+      onToast(`Ruta copiada: ${fullFolderPath}`);
+    } catch {
+      onToast('No se pudo copiar la ruta al portapapeles.');
+    }
+  };
+
+  const selectedDriveLetter = extractDriveLetter(rootPath);
+  const DRIVE_LETTERS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Z'];
 
   const nativeSupported = supportsDirectoryPicker();
 
@@ -294,7 +312,13 @@ export function Step1AnalyzerView({
             <button
               type="button"
               disabled={isScanning}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (nativeSupported) {
+                  onSelectNativeFolder();
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
             >
               <FolderOpen className="h-4 w-4" />
@@ -306,12 +330,12 @@ export function Step1AnalyzerView({
                 <button
                   type="button"
                   disabled={isScanning}
-                  onClick={onSelectNativeFolder}
+                  onClick={() => fileInputRef.current?.click()}
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap transition-colors hover:bg-[#ECEFF4] disabled:opacity-50 dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
-                  title="Permite sustituir archivos con cuarentena directa en Chrome/Edge o Brave con flag activada"
+                  title="Selector alternativo en modo solo lectura"
                 >
                   <HardDrive className="h-3.5 w-3.5" />
-                  Picker nativo
+                  Selector alternativo
                 </button>
               )}
 
@@ -354,42 +378,79 @@ export function Step1AnalyzerView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={isScanning}
-                onClick={onClearAnalysis}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Limpiar análisis
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-1.5 border-t border-[#2563EB]/15 pt-2.5 sm:flex-row sm:items-center sm:gap-2 dark:border-[#3B82F6]/20">
-              <label
-                htmlFor="step1-root-path"
-                className="shrink-0 text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
-              >
-                Ruta completa del disco (el navegador oculta /Volumes/ o /Users/):
-              </label>
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <input
-                  id="step1-root-path"
-                  type="text"
-                  value={rootPath}
-                  onChange={(e) => onChangeRootPath(e.target.value)}
-                  placeholder={`En Mac: pulsa ⌥⌘C en Finder y pega aquí (ej. /Volumes/MiDisco/Fotos/${sourceLabel})`}
-                  className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
-                />
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handlePasteRootPath()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#F6F7F9] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                  onClick={() => void handleCopyFullFolderPath()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] whitespace-nowrap transition-colors hover:bg-[#F6F7F9] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                 >
-                  <ClipboardPaste className="h-3 w-3" />
-                  Pegar ruta
+                  <Copy className="h-3.5 w-3.5" />
+                  Copiar ruta
+                </button>
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={onClearAnalysis}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Limpiar análisis
                 </button>
               </div>
+            </div>
+
+            <div className="space-y-1.5 border-t border-[#2563EB]/15 pt-2.5 dark:border-[#3B82F6]/20">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <label
+                    htmlFor="step1-drive-letter"
+                    className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
+                  >
+                    Unidad:
+                  </label>
+                  <select
+                    id="step1-drive-letter"
+                    value={selectedDriveLetter}
+                    onChange={(e) =>
+                      onChangeRootPath(applyDriveLetterToRootPath(rootPath, e.target.value))
+                    }
+                    className="rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2 py-1 font-mono text-xs font-medium text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                  >
+                    <option value="">Sin letra</option>
+                    {DRIVE_LETTERS.map((letter) => (
+                      <option key={letter} value={letter}>
+                        {letter}:\
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <input
+                    id="step1-root-path"
+                    type="text"
+                    value={rootPath}
+                    onChange={(e) => onChangeRootPath(e.target.value)}
+                    onBlur={(e) => {
+                      const clean = sanitizeRootPath(e.target.value);
+                      if (clean !== e.target.value) onChangeRootPath(clean);
+                    }}
+                    placeholder={`Pega la ruta completa (Windows: Ctrl+Mayús+C -> D:\\Fotos\\${sourceLabel} · Mac: ⌥⌘C)`}
+                    className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteRootPath()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#F6F7F9] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                  >
+                    <ClipboardPaste className="h-3 w-3" />
+                    Pegar ruta
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                Por seguridad, los navegadores ocultan la letra de unidad (<span className="font-mono">C:\</span>, <span className="font-mono">D:\</span>…) y carpetas padre: elige la unidad o pulsa <strong>Pegar ruta</strong> tras usar <em>Copiar como ruta de acceso</em> (<span className="font-mono">Ctrl+Mayús+C</span> en Windows / <span className="font-mono">⌥⌘C</span> en Mac).
+              </p>
             </div>
           </div>
         )}
@@ -440,7 +501,7 @@ export function Step1AnalyzerView({
                 </div>
               </div>
               <p className="text-[11px] leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
-                Detecta solo bandas grises neutras; ignora zonas o franjas negras.
+                Detecta franjas grises (ignora zonas negras).
               </p>
             </div>
 

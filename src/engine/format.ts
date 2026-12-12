@@ -88,18 +88,73 @@ export function primaryErrorReason(findings: Array<{ severity: string; label: st
 }
 
 /**
+ * Cleans a user-pasted OS path: trims whitespace, removes surrounding quotes
+ * (e.g. from Windows Explorer "Copiar como ruta de acceso" -> "D:\Fotos\2024"),
+ * and normalizes Windows drive letters and separators.
+ */
+export function sanitizeRootPath(raw: string): string {
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (/^[a-zA-Z]:/.test(cleaned)) {
+    cleaned = cleaned[0].toUpperCase() + cleaned.slice(1).replace(/\//g, '\\');
+  }
+  return cleaned;
+}
+
+export function isWindowsPath(path: string): boolean {
+  return (
+    /^[a-zA-Z]:/.test(path) ||
+    path.startsWith('\\\\') ||
+    (path.includes('\\') && !path.includes('/'))
+  );
+}
+
+export function extractDriveLetter(raw: string): string {
+  const cleaned = sanitizeRootPath(raw);
+  const match = /^([A-Z]):/.exec(cleaned);
+  return match ? match[1] : '';
+}
+
+export function applyDriveLetterToRootPath(raw: string, letter: string): string {
+  const cleaned = sanitizeRootPath(raw);
+  if (!letter) {
+    if (/^[A-Z]:[\\/]?$/.test(cleaned)) return '';
+    return cleaned.replace(/^[A-Z]:[\\/]+/, '');
+  }
+  const upper = letter.toUpperCase();
+  if (!cleaned) return `${upper}:\\`;
+  if (/^[A-Z]:/.test(cleaned)) {
+    const rest = cleaned.slice(2).replace(/^[\\/]+/, '').replace(/\//g, '\\');
+    return rest ? `${upper}:\\${rest}` : `${upper}:\\`;
+  }
+  const rest = cleaned.replace(/^[\\/]+/, '').replace(/\//g, '\\');
+  return rest ? `${upper}:\\${rest}` : `${upper}:\\`;
+}
+
+/**
  * Composes the full displayed folder path from an optional user-provided system root path
- * (e.g. pasted via Finder ⌥⌘C: "/Volumes/Disco/Fotos/Verano") and the browser-provided folder label.
+ * (e.g. "D:\Fotos\Verano" or "/Volumes/Disco/Fotos/Verano") and the browser-provided folder label.
  * Avoids duplicating the folder name when the pasted path already ends with it.
  */
 export function composeDisplayFolderPath(rootPath: string, folderLabel: string): string {
-  const cleanRoot = rootPath.trim().replace(/[\\/]+$/, '');
+  const sanitized = sanitizeRootPath(rootPath);
+  const cleanRoot = sanitized.replace(/[\\/]+$/, '');
   if (!cleanRoot) return `/${folderLabel}/`;
 
-  const isWin = cleanRoot.includes('\\') && !cleanRoot.includes('/');
+  const isWin = isWindowsPath(cleanRoot);
   const sep = isWin ? '\\' : '/';
   const normalizedParts = cleanRoot.split(/[\\/]+/).filter(Boolean);
   const lastSeg = normalizedParts[normalizedParts.length - 1] ?? '';
+
+  // Drive root only (e.g. "D:") -> "D:\Folder\"
+  if (/^[A-Z]:$/i.test(cleanRoot)) {
+    return `${cleanRoot}\\${folderLabel}\\`;
+  }
 
   if (lastSeg.toLowerCase() === folderLabel.toLowerCase()) {
     return `${cleanRoot}${sep}`;
@@ -112,14 +167,16 @@ export function composeFullFilePath(
   folderLabel: string | null,
   relativePath: string
 ): string {
-  const cleanRoot = rootPath.trim().replace(/[\\/]+$/, '');
+  const sanitized = sanitizeRootPath(rootPath);
+  const cleanRoot = sanitized.replace(/[\\/]+$/, '');
   if (!cleanRoot) {
     return folderLabel ? `${folderLabel}/${relativePath}` : relativePath;
   }
+  const isWin = isWindowsPath(cleanRoot);
   const base = folderLabel
     ? composeDisplayFolderPath(cleanRoot, folderLabel)
-    : `${cleanRoot}/`;
-  const isWin = base.includes('\\') && !base.includes('/');
+    : `${cleanRoot}${isWin ? '\\' : '/'}`;
   const rel = isWin ? relativePath.replace(/\//g, '\\') : relativePath;
   return `${base}${rel}`;
 }
+

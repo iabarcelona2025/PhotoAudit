@@ -398,33 +398,46 @@ export function Step1AnalyzerView({
         <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
           <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
             {/* 1. Gray Band Tolerance (excludes black) */}
-            <div className="space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="step1-band-slider"
-                  className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
-                >
+            <div className="space-y-2.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  <input
+                    type="checkbox"
+                    checked={config.detectGrayBands}
+                    onChange={(e) => onUpdateConfig({ detectGrayBands: e.target.checked })}
+                    className="accent-[#2563EB]"
+                  />
                   Tolerancia franja gris
-                </label>
-                <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
-                  ≥ {config.flatBandMinPercent} %
                 </span>
-              </div>
-              <input
-                id="step1-band-slider"
-                type="range"
-                min={5}
-                max={45}
-                step={1}
-                value={config.flatBandMinPercent}
-                onChange={(e) => onUpdateConfig({ flatBandMinPercent: Number(e.target.value) })}
-                className="w-full accent-[#2563EB]"
-              />
-              <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
-                <span>5 % Estricto</span>
-                <span>12 % Normal</span>
-                <span>25 %</span>
-                <span>45 % Grave</span>
+                <span className="font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  {config.detectGrayBands ? 'Activa' : 'Inactiva'}
+                </span>
+              </label>
+
+              <div className={`space-y-2 ${config.detectGrayBands ? '' : 'opacity-45'}`}>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  <label htmlFor="step1-band-slider">Altura mínima de banda</label>
+                  <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                    ≥ {config.flatBandMinPercent} %
+                  </span>
+                </div>
+                <input
+                  id="step1-band-slider"
+                  type="range"
+                  disabled={!config.detectGrayBands}
+                  min={5}
+                  max={45}
+                  step={1}
+                  value={config.flatBandMinPercent}
+                  onChange={(e) => onUpdateConfig({ flatBandMinPercent: Number(e.target.value) })}
+                  className="w-full accent-[#2563EB]"
+                />
+                <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                  <span>5 % Estricto</span>
+                  <span>12 % Normal</span>
+                  <span>25 %</span>
+                  <span>45 % Grave</span>
+                </div>
               </div>
               <p className="text-[11px] leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
                 Detecta solo bandas grises neutras; ignora zonas o franjas negras.

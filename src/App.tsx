@@ -30,6 +30,7 @@ import {
 const STORAGE_CATALOG_KEY = 'photoaudit_step1_catalog_v1';
 
 const DEFAULT_CONFIG: ScanConfig = {
+  detectGrayBands: true,
   flatBandMinPercent: 12,
   detectPossibleThumbnails: true,
   thumbnailMaxEdgePx: 600,

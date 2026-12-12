@@ -91,6 +91,7 @@ export interface ReplacementCandidate {
 }
 
 export interface ScanConfig {
+  detectGrayBands: boolean;
   flatBandMinPercent: number;
   detectPossibleThumbnails: boolean;
   thumbnailMaxEdgePx: number;

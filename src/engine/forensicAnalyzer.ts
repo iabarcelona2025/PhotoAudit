@@ -1985,7 +1985,7 @@ export async function analyzePhotoFile(
         );
         thumbnailUrl = createThumbnailDataUrl(decoded.source, width, height);
 
-        if (bandAnalysis.hasSuspiciousBand) {
+        if (config.detectGrayBands && bandAnalysis.hasSuspiciousBand) {
           findings.push({
             code: 'FLAT_GRAY_BAND',
             severity: 'warning',
@@ -1998,7 +1998,9 @@ export async function analyzePhotoFile(
             code: 'DECODE_OK',
             severity: 'ok',
             category: 'visual',
-            label: 'Decodificación visual sin franjas grises',
+            label: config.detectGrayBands
+              ? 'Decodificación visual sin franjas grises'
+              : 'Decodificación visual correcta (franja gris desactivada)',
             detail: `${width} × ${height} px renderizados correctamente.`,
           });
         }
@@ -2070,7 +2072,7 @@ export async function analyzePhotoFile(
     (!decodesOk && !(rawContainerOk === true && embeddedPreviewFound === false))
   ) {
     health = 'dañada';
-  } else if (hasWarning || bandAnalysis?.hasSuspiciousBand) {
+  } else if (hasWarning || (config.detectGrayBands && bandAnalysis?.hasSuspiciousBand)) {
     health = 'sospechosa';
   }
 

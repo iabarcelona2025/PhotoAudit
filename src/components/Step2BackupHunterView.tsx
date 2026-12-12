@@ -41,6 +41,9 @@ interface Step2BackupHunterViewProps {
   config: ScanConfig;
   progress: ScanProgress;
   errorBanner: string | null;
+  sameFolderWarning: { label: string; exactOsMatch: boolean } | null;
+  onDismissSameFolderWarning: () => void;
+  onForceScanSameFolder: () => void;
   hasSimulationBackup: boolean;
   onUpdateConfig: (patch: Partial<ScanConfig>) => void;
   onSelectUniversalBackup: (files: FileList) => void;
@@ -64,6 +67,9 @@ export function Step2BackupHunterView({
   config,
   progress,
   errorBanner,
+  sameFolderWarning,
+  onDismissSameFolderWarning,
+  onForceScanSameFolder,
   hasSimulationBackup,
   onUpdateConfig,
   onSelectUniversalBackup,
@@ -172,7 +178,13 @@ export function Step2BackupHunterView({
             <button
               type="button"
               disabled={isScanning}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (nativeSupported) {
+                  onSelectNativeBackup();
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
             >
               <FolderOpen className="h-4 w-4" />
@@ -186,11 +198,11 @@ export function Step2BackupHunterView({
                 <button
                   type="button"
                   disabled={isScanning}
-                  onClick={onSelectNativeBackup}
+                  onClick={() => fileInputRef.current?.click()}
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#ECEFF4] disabled:opacity-50 dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                 >
                   <HardDrive className="h-3.5 w-3.5" />
-                  Picker nativo
+                  Selector alternativo
                 </button>
               )}
 
@@ -424,6 +436,70 @@ export function Step2BackupHunterView({
           </div>
         </div>
       </section>
+
+      {sameFolderWarning && (
+        <div
+          role="alert"
+          className="space-y-3 rounded-xl border border-[#D97706]/50 bg-[#D97706]/[0.08] px-4 py-4 text-xs dark:border-[#F59E0B]/45 dark:bg-[#F59E0B]/10"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706] dark:text-[#FBBF24]" />
+              <div className="space-y-1">
+                <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  Aviso: has seleccionado la misma carpeta que en el Paso 1
+                </p>
+                <p className="leading-relaxed text-[#5A6270] dark:text-[#D5D9E2]">
+                  La carpeta{' '}
+                  <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
+                    {sameFolderWarning.label}
+                  </strong>{' '}
+                  coincide con la carpeta principal que ya analizaste (
+                  <span className="font-mono">{primaryDisplayPath ?? primaryLabel}</span>). Para
+                  buscar repuestos sanos debes elegir{' '}
+                  <strong>otro disco duro o una carpeta de copia de seguridad distinta</strong>.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissSameFolderWarning}
+              aria-label="Cerrar aviso"
+              className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <button
+              type="button"
+              onClick={() => {
+                onDismissSameFolderWarning();
+                if (nativeSupported) {
+                  onSelectNativeBackup();
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Elegir otro disco / carpeta
+            </button>
+
+            {!sameFolderWarning.exactOsMatch && (
+              <button
+                type="button"
+                onClick={onForceScanSameFolder}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+              >
+                Es otro disco distinto, analizar igualmente
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {errorBanner && (
         <div className="flex items-start gap-3 rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/5 px-4 py-3 text-xs text-[#DC2626] dark:border-[#DC2626]/50 dark:bg-[#DC2626]/10 dark:text-[#FCA5A5]">

@@ -11,6 +11,7 @@ import { analyzePhotoFile } from './engine/forensicAnalyzer';
 import { composeDisplayFolderPath } from './engine/format';
 import {
   BrowserFileListAdapter,
+  isSameDirectoryAdapter,
   pickNativeDirectory,
   supportsDirectoryPicker,
   VirtualDirectoryAdapter,
@@ -138,6 +139,11 @@ export default function App() {
   const [backupRootPaths, setBackupRootPaths] = useState<Record<string, string>>({});
   const [step2Progress, setStep2Progress] = useState<ScanProgress>(IDLE_PROGRESS);
   const [step2Error, setStep2Error] = useState<string | null>(null);
+  const [sameFolderWarning, setSameFolderWarning] = useState<{
+    adapter: DirectoryAdapter;
+    label: string;
+    exactOsMatch: boolean;
+  } | null>(null);
   const [replacements, setReplacements] = useState<ReplacementCandidate[]>([]);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
@@ -357,7 +363,11 @@ export default function App() {
 
   // Step 2: Scan a secondary disk/folder and emit REAL-TIME alerts for healthy replacements
   const runBackupScan = useCallback(
-    async (adapter: DirectoryAdapter, activeConfig: ScanConfig) => {
+    async (
+      adapter: DirectoryAdapter,
+      activeConfig: ScanConfig,
+      bypassSameFolderCheck = false
+    ) => {
       if (problemPhotos.length === 0) return;
 
       abortStep2Ref.current?.abort();
@@ -366,10 +376,25 @@ export default function App() {
       const signal = controller.signal;
 
       setStep2Error(null);
-      setBackupAdaptersByLabel((prev) => ({ ...prev, [adapter.label]: adapter }));
-      setScannedBackupLabels((prev) =>
-        prev.includes(adapter.label) ? prev : [...prev, adapter.label]
-      );
+      setSameFolderWarning(null);
+
+      // 1. OS-level exact same directory check (FileSystemDirectoryHandle.isSameEntry)
+      if (!bypassSameFolderCheck) {
+        const sameByHandle = await isSameDirectoryAdapter(primaryAdapter, adapter);
+        if (sameByHandle) {
+          setSameFolderWarning({
+            adapter,
+            label: adapter.label,
+            exactOsMatch: true,
+          });
+          setStep2Progress(IDLE_PROGRESS);
+          showToast(
+            `Aviso: "${adapter.label}" es la misma carpeta analizada en el Paso 1. Selecciona otro disco o copia de seguridad.`,
+            'error'
+          );
+          return;
+        }
+      }
 
       setStep2Progress({
         ...IDLE_PROGRESS,
@@ -381,6 +406,49 @@ export default function App() {
         const { files, skippedQuarantineCount } = await adapter.listPhotoFiles(
           SKIP_QUARANTINE_DIRS,
           signal
+        );
+
+        // 2. Cross-browser signature check (catches same folder in Brave/Safari/Firefox or reloaded sessions)
+        if (!bypassSameFolderCheck && primaryPhotos.length > 0 && files.length > 0) {
+          const primarySigSet = new Set(
+            primaryPhotos.map((p) => `${p.relativePath}|${p.size}|${p.lastModified}`)
+          );
+          let exactOverlap = 0;
+          for (const f of files) {
+            if (primarySigSet.has(`${f.relativePath}|${f.size}|${f.lastModified}`)) {
+              exactOverlap++;
+            }
+          }
+          const minTotal = Math.min(files.length, primaryPhotos.length);
+          const overlapRatio = minTotal > 0 ? exactOverlap / minTotal : 0;
+          const sameLabel =
+            Boolean(primaryLabel) &&
+            primaryLabel!.trim().toLowerCase() === adapter.label.trim().toLowerCase();
+
+          const looksLikeSameFolder =
+            (sameLabel && (overlapRatio >= 0.8 || exactOverlap >= Math.min(5, minTotal))) ||
+            (files.length === primaryPhotos.length &&
+              files.length >= 2 &&
+              exactOverlap === files.length);
+
+          if (looksLikeSameFolder) {
+            setSameFolderWarning({
+              adapter,
+              label: adapter.label,
+              exactOsMatch: false,
+            });
+            setStep2Progress(IDLE_PROGRESS);
+            showToast(
+              `Aviso: "${adapter.label}" parece ser la misma carpeta que analizaste en el Paso 1. Elige otro disco de respaldo.`,
+              'error'
+            );
+            return;
+          }
+        }
+
+        setBackupAdaptersByLabel((prev) => ({ ...prev, [adapter.label]: adapter }));
+        setScannedBackupLabels((prev) =>
+          prev.includes(adapter.label) ? prev : [...prev, adapter.label]
         );
 
         if (files.length === 0) {
@@ -502,7 +570,7 @@ export default function App() {
         setStep2Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
       }
     },
-    [problemPhotos, showToast]
+    [problemPhotos, primaryAdapter, primaryLabel, primaryPhotos, showToast]
   );
 
   const handleSelectUniversalPrimary = useCallback(
@@ -807,6 +875,7 @@ export default function App() {
     }
     setStep1Error(null);
     setStep2Error(null);
+    setSameFolderWarning(null);
     showToast('Análisis limpiado.');
   }, [showToast]);
 
@@ -814,6 +883,7 @@ export default function App() {
     abortStep2Ref.current?.abort();
     setStep2Progress(IDLE_PROGRESS);
     setStep2Error(null);
+    setSameFolderWarning(null);
     setReplacements([]);
     setScannedBackupLabels([]);
     setBackupRootPaths({});
@@ -908,6 +978,21 @@ export default function App() {
             config={config}
             progress={step2Progress}
             errorBanner={step2Error}
+            sameFolderWarning={
+              sameFolderWarning
+                ? {
+                    label: sameFolderWarning.label,
+                    exactOsMatch: sameFolderWarning.exactOsMatch,
+                  }
+                : null
+            }
+            onDismissSameFolderWarning={() => setSameFolderWarning(null)}
+            onForceScanSameFolder={() => {
+              if (!sameFolderWarning) return;
+              const adapterToScan = sameFolderWarning.adapter;
+              setSameFolderWarning(null);
+              void runBackupScan(adapterToScan, config, true);
+            }}
             hasSimulationBackup={hasSimBackup}
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
             onSelectUniversalBackup={handleSelectUniversalBackup}

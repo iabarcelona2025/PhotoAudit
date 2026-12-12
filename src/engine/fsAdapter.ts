@@ -27,6 +27,7 @@ export interface FSADirectoryHandle {
     options?: { create?: boolean }
   ): Promise<FSAFileHandle>;
   removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
+  isSameEntry?: (other: FSADirectoryHandle) => Promise<boolean>;
   queryPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
   requestPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
 }
@@ -347,6 +348,30 @@ export class NativeDirectoryAdapter implements DirectoryAdapter {
     const file = await fileHandle.getFile();
     return file.size;
   }
+
+  async isSameDirectory(other: NativeDirectoryAdapter): Promise<boolean> {
+    if (this === other) return true;
+    try {
+      if (typeof this.root.isSameEntry === 'function') {
+        return await this.root.isSameEntry(other.root);
+      }
+    } catch {
+      // Ignore permission or browser errors
+    }
+    return false;
+  }
+}
+
+export async function isSameDirectoryAdapter(
+  a: DirectoryAdapter | null,
+  b: DirectoryAdapter | null
+): Promise<boolean> {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a instanceof NativeDirectoryAdapter && b instanceof NativeDirectoryAdapter) {
+    return a.isSameDirectory(b);
+  }
+  return false;
 }
 
 interface VirtualFileEntry {

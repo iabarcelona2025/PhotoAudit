@@ -772,10 +772,10 @@ export function Step1AnalyzerView({
       )}
 
       {/* Results Area */}
-      {photos.length > 0 && (
+      {(photos.length > 0 || isScanning) && (
         <>
           {/* Next Step Banner + Problem Filename List */}
-          {counts.problems > 0 ? (
+          {counts.problems > 0 || isScanning ? (
             <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Left: Vertical Single-Column List of Erroneous / Suspect / Damaged Filenames */}
               <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-8">
@@ -880,7 +880,9 @@ export function Step1AnalyzerView({
                 <div className="max-h-96 overflow-y-auto rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#121316]">
                   {problemPhotosForList.length === 0 ? (
                     <p className="px-4 py-6 text-center text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-                      No hay ficheros en esta categoría.
+                      {isScanning
+                        ? 'Analizando carpeta… Los ficheros con problemas aparecerán aquí conforme se detecten.'
+                        : 'No hay ficheros en esta categoría.'}
                     </p>
                   ) : (
                     <ol
@@ -965,8 +967,9 @@ export function Step1AnalyzerView({
 
                 <button
                   type="button"
+                  disabled={isScanning || counts.problems === 0}
                   onClick={onGoToStep2}
-                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
+                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   Paso 2: Buscar repuestos en otro disco
                   <ArrowRight className="h-4 w-4" />

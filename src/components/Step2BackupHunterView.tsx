@@ -622,8 +622,9 @@ export function Step2BackupHunterView({
 
           {activeMatches.length === 0 ? (
             <p className="py-8 text-center text-xs text-[#5A6270] dark:text-[#9BA1AE]">
-              Cuando selecciones un segundo disco y aparezca una foto sana que coincida con alguna
-              foto dañada del Paso 1, te avisaremos aquí al instante.
+              {isScanning
+                ? 'Analizando carpeta de repuesto… Los repuestos sanos irán apareciendo aquí conforme se encuentren.'
+                : 'Cuando selecciones un segundo disco y aparezca una foto sana que coincida con alguna foto dañada del Paso 1, te avisaremos aquí al instante.'}
             </p>
           ) : (
             <ul className="divide-y divide-[#E2E5EC] dark:divide-[#262930]">

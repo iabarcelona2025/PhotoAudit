@@ -43,15 +43,15 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E5EC] bg-[#FFFFFF]/95 backdrop-blur-sm dark:border-[#262930] dark:bg-[#121316]/95">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6">
         {/* Zone 1: Single-line brand wordmark + version */}
         <button
           type="button"
           onClick={() => onSelectView('analizar')}
-          className="inline-flex items-baseline gap-2 font-display text-base font-bold tracking-tight text-[#14171F] whitespace-nowrap shrink-0 transition-colors hover:text-[#2563EB] dark:text-[#F1F3F5] dark:hover:text-[#60A5FA]"
+          className="inline-flex items-baseline gap-2.5 font-display text-2xl sm:text-[26px] font-extrabold leading-none tracking-tight text-[#14171F] whitespace-nowrap shrink-0 transition-colors hover:text-[#2563EB] dark:text-[#F1F3F5] dark:hover:text-[#60A5FA]"
         >
           <span>PhotoAudit</span>
-          <span className="font-mono text-[11px] font-medium tracking-normal text-[#5A6270] tabular-nums dark:text-[#8A92A0]">
+          <span className="font-mono text-xs font-medium tracking-normal text-[#5A6270] tabular-nums dark:text-[#8A92A0]">
             v{APP_VERSION}
           </span>
         </button>
@@ -68,7 +68,7 @@ export function TopBar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`relative py-4 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`relative py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'text-[#14171F] dark:text-[#F1F3F5]'
                     : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'

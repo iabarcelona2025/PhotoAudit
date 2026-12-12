@@ -231,6 +231,7 @@ export default function App() {
       if (!isSamePrimaryLabel) {
         setPrimaryRootPath('');
       }
+      setPrimaryPhotos([]);
       setStep1Error(null);
       setReplacements([]);
       setScannedBackupLabels([]);
@@ -283,15 +284,23 @@ export default function App() {
             matchesFoundLive: 0,
           });
 
+          let foundProblemThisStep = false;
           try {
             const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
             const rec = await analyzePhotoFile(entry, 'PRIMARY', adapter.label, buf, activeConfig);
             results.push(rec);
-            if (rec.health === 'sana') healthy++;
-            else if (rec.health === 'sospechosa') suspect++;
-            else damaged++;
+            if (rec.health === 'sana') {
+              healthy++;
+            } else if (rec.health === 'sospechosa') {
+              suspect++;
+              foundProblemThisStep = true;
+            } else {
+              damaged++;
+              foundProblemThisStep = true;
+            }
           } catch (err) {
             damaged++;
+            foundProblemThisStep = true;
             results.push({
               id: `PRIMARY:${adapter.label}:${entry.relativePath}`,
               origin: 'PRIMARY',
@@ -323,6 +332,10 @@ export default function App() {
               dHashTop: null,
               thumbnailUrl: null,
             });
+          }
+
+          if (foundProblemThisStep || i < 20 || (i + 1) % 3 === 0 || i === files.length - 1) {
+            setPrimaryPhotos([...results]);
           }
 
           if ((i + 1) % 3 === 0) {
@@ -460,6 +473,12 @@ export default function App() {
           }
         }
 
+        // Clear previous replacement results for this backup folder so the list wipes clean and refills live
+        setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== adapter.label));
+        setActiveMatchId((curr) =>
+          curr && curr.includes(`::${adapter.label}::`) ? null : curr
+        );
+
         setBackupAdaptersByLabel((prev) => ({ ...prev, [adapter.label]: adapter }));
         setScannedBackupLabels((prev) =>
           prev.includes(adapter.label) ? prev : [...prev, adapter.label]
@@ -480,6 +499,7 @@ export default function App() {
         let suspect = 0;
         let damaged = 0;
         let matchesFoundLive = 0;
+        const seenCandidateIds = new Set<string>();
 
         for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
@@ -519,16 +539,14 @@ export default function App() {
                     foundAt: new Date().toISOString(),
                   };
 
-                  let added = false;
-                  setReplacements((prev) => {
-                    if (prev.some((existing) => existing.id === candidateId)) {
-                      return prev;
-                    }
-                    added = true;
-                    return [newMatch, ...prev];
-                  });
-
-                  if (added) {
+                  if (!seenCandidateIds.has(candidateId)) {
+                    seenCandidateIds.add(candidateId);
+                    setReplacements((prev) => {
+                      if (prev.some((existing) => existing.id === candidateId)) {
+                        return prev;
+                      }
+                      return [newMatch, ...prev];
+                    });
                     matchesFoundLive++;
                     setActiveMatchId((curr) => curr ?? candidateId);
                     showToast(
@@ -660,10 +678,9 @@ export default function App() {
       if (!label) return;
       const adapter = backupAdaptersByLabel[label];
       if (!adapter) return;
-      // Clear previous non-replaced matches from this backup folder so fresh scan reflects current disk/settings
-      setReplacements((prev) =>
-        prev.filter((m) => m.backupSourceLabel !== label || m.status === 'replaced_on_disk')
-      );
+      // Clear previous matches for this backup folder immediately so the list empties and refills live
+      setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== label));
+      setActiveMatchId((curr) => (curr && curr.includes(`::${label}::`) ? null : curr));
       void runBackupScan(adapter, config, false);
     },
     [scannedBackupLabels, backupAdaptersByLabel, config, runBackupScan]

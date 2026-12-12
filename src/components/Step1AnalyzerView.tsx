@@ -115,6 +115,17 @@ export function Step1AnalyzerView({
     };
   }, [photos]);
 
+  const detectedSubfolders = useMemo(() => {
+    const dirs = new Set<string>();
+    for (const p of photos) {
+      const idx = p.relativePath.indexOf('/');
+      if (idx > 0) {
+        dirs.add(p.relativePath.slice(0, idx));
+      }
+    }
+    return Array.from(dirs).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [photos]);
+
   const problemPhotosForList = useMemo(() => {
     return photos.filter((p) => {
       if (listScope === 'damaged') return p.health === 'dañada';
@@ -284,6 +295,37 @@ export function Step1AnalyzerView({
             </div>
           </div>
         </div>
+
+        {/* Prominent Selected Folder Path Bar */}
+        {sourceLabel && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                  Ruta de carpeta seleccionada
+                </p>
+                <p
+                  className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]"
+                  title={`/${sourceLabel}/`}
+                >
+                  /{sourceLabel}/
+                </p>
+                {detectedSubfolders.length > 0 && (
+                  <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    Subcarpetas ({detectedSubfolders.length}):{' '}
+                    {detectedSubfolders.slice(0, 6).map((d) => `${d}/`).join(' · ')}
+                    {detectedSubfolders.length > 6 ? ` · +${detectedSubfolders.length - 6} más` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+              Por seguridad del navegador se muestra la ruta desde la carpeta raíz elegida
+            </span>
+          </div>
+        )}
 
         {/* Tunable Forensic Parameters & Logical Scales */}
         <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">

@@ -195,6 +195,29 @@ export function Step2BackupHunterView({
           </div>
         </div>
 
+        {/* Prominent Selected Secondary Folder(s) Path Bar */}
+        {scannedBackupLabels.length > 0 && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.05] px-4 py-3 dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/10">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                  {scannedBackupLabels.length === 1
+                    ? 'Ruta del segundo dispositivo seleccionado'
+                    : `Rutas de dispositivos secundarios analizados (${scannedBackupLabels.length})`}
+                </p>
+                <p className="break-all font-mono text-sm font-semibold text-[#14171F] select-text dark:text-[#F1F3F5]">
+                  {scannedBackupLabels.map((lbl) => `/${lbl}/`).join('  ·  ')}
+                </p>
+              </div>
+            </div>
+
+            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+              Principal: <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">/{primaryLabel}/</span>
+            </span>
+          </div>
+        )}
+
         {/* Matching options with logical percentage scales */}
         <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

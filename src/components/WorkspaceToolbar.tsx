@@ -1,4 +1,4 @@
-import { Moon, Sun, Trash2 } from 'lucide-react';
+import { FolderOpen, Moon, Sun, Trash2 } from 'lucide-react';
 
 interface WorkspaceToolbarProps {
   theme: 'dark' | 'light';
@@ -30,10 +30,11 @@ export function WorkspaceToolbar({
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
           {primaryLabel ? (
             <>
-              <span>
-                Dispositivo 1:{' '}
+              <span className="inline-flex items-center gap-1.5">
+                <FolderOpen className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                Ruta:{' '}
                 <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
-                  {primaryLabel}
+                  /{primaryLabel}/
                 </strong>
               </span>
               <span aria-hidden="true">·</span>

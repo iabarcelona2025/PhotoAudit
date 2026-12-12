@@ -631,7 +631,20 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    showToast('Sesión reiniciada.');
+    setStep1Error(null);
+    setStep2Error(null);
+    showToast('Análisis limpiado.');
+  }, [showToast]);
+
+  const handleClearBackupSearch = useCallback(() => {
+    abortStep2Ref.current?.abort();
+    setStep2Progress(IDLE_PROGRESS);
+    setStep2Error(null);
+    setReplacements([]);
+    setScannedBackupLabels([]);
+    setBackupAdaptersByLabel({});
+    setActiveMatchId(null);
+    showToast('Búsqueda en discos secundarios limpiada.');
   }, [showToast]);
 
   const handleQuickDownloadList = useCallback(() => {
@@ -679,6 +692,7 @@ export default function App() {
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
             onResetConfig={handleResetConfig}
             onRescan={handleRescanPrimary}
+            onClearAnalysis={handleClearSession}
             onSelectUniversalFiles={handleSelectUniversalPrimary}
             onSelectNativeFolder={() => void handleSelectNativePrimary()}
             onLoadSimulation={() => void handleLoadSimulation()}
@@ -702,6 +716,7 @@ export default function App() {
             onSelectUniversalBackup={handleSelectUniversalBackup}
             onSelectNativeBackup={() => void handleSelectNativeBackup()}
             onRunSimulationBackup={handleRunSimulationBackup}
+            onClearBackupSearch={handleClearBackupSearch}
             onCancelScan={() => abortStep2Ref.current?.abort()}
             onGoToStep1={() => setActiveView('analizar')}
             onInspectReplacement={(id) => {

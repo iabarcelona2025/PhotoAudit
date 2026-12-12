@@ -7,6 +7,7 @@ import {
   FlaskConical,
   FolderOpen,
   HardDrive,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +38,7 @@ interface Step2BackupHunterViewProps {
   onSelectUniversalBackup: (files: FileList) => void;
   onSelectNativeBackup: () => void;
   onRunSimulationBackup: () => void;
+  onClearBackupSearch: () => void;
   onCancelScan: () => void;
   onGoToStep1: () => void;
   onInspectReplacement: (matchId: string) => void;
@@ -56,6 +58,7 @@ export function Step2BackupHunterView({
   onSelectUniversalBackup,
   onSelectNativeBackup,
   onRunSimulationBackup,
+  onClearBackupSearch,
   onCancelScan,
   onGoToStep1,
   onInspectReplacement,
@@ -212,9 +215,21 @@ export function Step2BackupHunterView({
               </div>
             </div>
 
-            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-              Principal: <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">/{primaryLabel}/</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                Principal:{' '}
+                <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">/{primaryLabel}/</span>
+              </span>
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onClearBackupSearch}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Limpiar búsqueda
+              </button>
+            </div>
           </div>
         )}
 

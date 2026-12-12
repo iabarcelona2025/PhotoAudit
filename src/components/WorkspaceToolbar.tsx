@@ -84,7 +84,7 @@ export function WorkspaceToolbar({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#5A6270] whitespace-nowrap shrink-0 transition-colors hover:text-[#DC2626] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Nueva auditoría
+              Limpiar análisis
             </button>
           )}
 

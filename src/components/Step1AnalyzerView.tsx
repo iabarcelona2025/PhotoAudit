@@ -15,6 +15,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -53,6 +54,7 @@ interface Step1AnalyzerViewProps {
   onUpdateConfig: (patch: Partial<ScanConfig>) => void;
   onResetConfig: () => void;
   onRescan: () => void;
+  onClearAnalysis: () => void;
   onSelectUniversalFiles: (files: FileList) => void;
   onSelectNativeFolder: () => void;
   onLoadSimulation: () => void;
@@ -77,6 +79,7 @@ export function Step1AnalyzerView({
   onUpdateConfig,
   onResetConfig,
   onRescan,
+  onClearAnalysis,
   onSelectUniversalFiles,
   onSelectNativeFolder,
   onLoadSimulation,
@@ -321,9 +324,20 @@ export function Step1AnalyzerView({
               </div>
             </div>
 
-            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
-              Por seguridad del navegador se muestra la ruta desde la carpeta raíz elegida
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                Por seguridad del navegador se muestra la ruta desde la carpeta raíz elegida
+              </span>
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onClearAnalysis}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Limpiar análisis
+              </button>
+            </div>
           </div>
         )}
 

@@ -36,7 +36,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <AlertTriangle className="h-5 w-5" />
             </div>
             <h1 className="font-display text-lg font-bold text-[#14171F] dark:text-[#F1F3F5]">
-              Algo salió mal en PhotoAudit
+              Algo salió mal en PicReplant
             </h1>
             <p className="mt-2 text-xs text-[#47505E] dark:text-[#9BA1AE]">
               Se ha detenido la pantalla para proteger tus datos. Puedes recargar la aplicación para

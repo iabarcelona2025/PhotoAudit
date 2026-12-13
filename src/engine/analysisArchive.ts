@@ -7,10 +7,10 @@ import {
   PhotoFileRecord,
 } from './types';
 
-export const CSV_EMBEDDED_DATA_HEADER = 'PhotoAudit_Datos';
+export const CSV_EMBEDDED_DATA_HEADER = 'PicReplant_Datos';
 
 export interface ExportedAnalysisArchive {
-  schema: 'photoaudit_analysis_v1';
+  schema: 'picreplant_analysis_v1' | 'photoaudit_analysis_v1';
   appVersion: string;
   exportedAt: string;
   primaryLabel: string;
@@ -84,7 +84,7 @@ export function buildAnalysisArchiveJson(
 ): string {
   const problemPhotos = photos.filter((p) => p.health !== 'sana');
   const archive: ExportedAnalysisArchive = {
-    schema: 'photoaudit_analysis_v1',
+    schema: 'picreplant_analysis_v1',
     appVersion: APP_VERSION,
     exportedAt: new Date().toISOString(),
     primaryLabel,
@@ -257,7 +257,7 @@ function recordHasFingerprints(rec: PhotoFileRecord): boolean {
 function inferFolderLabelFromFileName(fileName: string): string {
   const stem = fileName.replace(/\.(json|csv)$/i, '').trim();
   const cleaned = stem
-    .replace(/^analisis_photoaudit_/i, '')
+    .replace(/^analisis_(?:picreplant|photoaudit)_/i, '')
     .replace(/^auditoria_fotos_(con_errores|completo)_/i, '')
     .replace(/_\d{4}-\d{2}-\d{2}$/, '')
     .trim();
@@ -316,7 +316,7 @@ export function parseImportedAnalysisFile(
     try {
       parsed = JSON.parse(trimmed) as Record<string, unknown>;
     } catch {
-      throw new Error('El archivo JSON no tiene un formato válido de PhotoAudit.');
+      throw new Error('El archivo JSON no tiene un formato válido de PicReplant.');
     }
 
     const rawList = Array.isArray(parsed.problemPhotos)
@@ -327,7 +327,7 @@ export function parseImportedAnalysisFile(
 
     if (!rawList) {
       throw new Error(
-        'Este archivo JSON no contiene un listado de fotos de PhotoAudit (falta "problemPhotos").'
+        'Este archivo JSON no contiene un listado de fotos de PicReplant (falta "problemPhotos").'
       );
     }
 
@@ -374,7 +374,12 @@ export function parseImportedAnalysisFile(
     return -1;
   };
 
-  const embeddedCol = colIdx([CSV_EMBEDDED_DATA_HEADER, 'photoaudit_datos']);
+  const embeddedCol = colIdx([
+    CSV_EMBEDDED_DATA_HEADER,
+    'picreplant_datos',
+    'PhotoAudit_Datos',
+    'photoaudit_datos',
+  ]);
   const estadoCol = colIdx(['estado', 'health', 'status']);
   const nombreCol = colIdx(['nombre', 'name', 'archivo', 'fichero']);
   const rutaCol = colIdx(['ruta_completa', 'ruta', 'relativepath', 'path']);
@@ -389,7 +394,7 @@ export function parseImportedAnalysisFile(
 
   if (embeddedCol < 0 && nombreCol < 0 && rutaCol < 0) {
     throw new Error(
-      'El CSV no coincide con el formato exportado por PhotoAudit (no se encontró columna "Nombre" ni "PhotoAudit_Datos").'
+      'El CSV no coincide con el formato exportado por PicReplant (no se encontró columna "Nombre" ni "PicReplant_Datos").'
     );
   }
 

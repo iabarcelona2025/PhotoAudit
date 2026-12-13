@@ -276,7 +276,7 @@ export function Step1AnalyzerView({
       .slice(0, 40) || 'carpeta';
     triggerTextDownload(
       buildAnalysisArchiveJson(sourceLabel ?? 'Carpeta analizada', rootPath, photos),
-      `analisis_photoaudit_${safeName}_${stamp}.json`,
+      `analisis_picreplant_${safeName}_${stamp}.json`,
       'application/json;charset=utf-8;'
     );
     onToast(`Análisis guardado (.json con ${problems.length} fotos con problemas, miniaturas y huellas).`);

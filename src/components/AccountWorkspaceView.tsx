@@ -772,7 +772,7 @@ export function AccountWorkspaceView({
                       Discos y carpetas de recuperación (Paso 2) — {recoveryDisks.length}
                     </h3>
                     <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
-                      Añade todos los discos duros o copias de seguridad donde PhotoAudit buscará
+                      Añade todos los discos duros o copias de seguridad donde PicReplant buscará
                       repuestos sanos en batch.
                     </p>
                   </div>

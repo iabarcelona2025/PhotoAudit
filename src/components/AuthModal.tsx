@@ -140,7 +140,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               className="font-display text-xl font-bold tracking-tight text-[#14171F] dark:text-[#F1F3F5]"
             >
               {tab === 'login'
-                ? 'Iniciar sesión en PhotoAudit'
+                ? 'Iniciar sesión en PicReplant'
                 : tab === 'register'
                   ? 'Crear cuenta personal'
                   : 'Recuperar contraseña'}

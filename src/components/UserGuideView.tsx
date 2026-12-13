@@ -139,7 +139,7 @@ export function UserGuideView({
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div className="max-w-3xl space-y-3">
             <p className="text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA]">
-              Manual ilustrado de PhotoAudit
+              Manual ilustrado de PicReplant
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#14171F] text-balance dark:text-[#F1F3F5]">
               Cómo auditar tus carpetas y recuperar fotos dañadas paso a paso
@@ -193,7 +193,7 @@ export function UserGuideView({
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
         {/* Sticky Left Navigation */}
         <aside className="hidden lg:block lg:col-span-3">
-          <div className="sticky top-24 space-y-6">
+          <div className="sticky top-6 space-y-6">
             <div>
               <p className="text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 Contenido de la guía
@@ -246,7 +246,7 @@ export function UserGuideView({
                 El recorrido completo en 4 pasos
               </h2>
               <p className="max-w-2xl text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
-                PhotoAudit separa el diagnóstico de la reparación para que nunca modifiques un
+                PicReplant separa el diagnóstico de la reparación para que nunca modifiques un
                 archivo por accidente. Primero lee tu disco en modo solo lectura; después busca
                 copias íntegras en tus discos de respaldo; por último te deja comparar lado a lado y
                 sustituir con copia de cuarentena.
@@ -348,7 +348,7 @@ export function UserGuideView({
                 02. Paso 1 — Análisis forense de carpeta
               </p>
               <h2 className="font-display text-2xl font-bold tracking-tight text-[#14171F] dark:text-[#F1F3F5]">
-                Ejemplo gráfico: qué fallos detecta PhotoAudit
+                Ejemplo gráfico: qué fallos detecta PicReplant
               </h2>
               <p className="max-w-2xl text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
                 Selecciona cada estado para ver exactamente cómo luce un archivo dañado frente al
@@ -443,7 +443,7 @@ export function UserGuideView({
                             aria-hidden="true"
                             className="absolute inset-x-2 top-2 rounded border border-[#2563EB]/80 bg-[#121316]/80 px-2.5 py-1.5 text-[11px] text-white backdrop-blur-xs"
                           >
-                            Zona superior sana (0 % – 56 %): PhotoAudit extrae su huella visual de
+                            Zona superior sana (0 % – 56 %): PicReplant extrae su huella visual de
                             aquí
                           </div>
                         )}
@@ -553,7 +553,7 @@ export function UserGuideView({
                     <div className="space-y-2.5 border-t border-[#C1C9D6] pt-3.5 text-xs dark:border-[#262930]">
                       <div>
                         <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
-                          Cómo lo detecta PhotoAudit
+                          Cómo lo detecta PicReplant
                         </p>
                         <p className="mt-0.5 leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
                           {activeDefect.howDetected}
@@ -600,7 +600,7 @@ export function UserGuideView({
                 Cascada forense de 5 niveles y búsqueda por lotes
               </h2>
               <p className="max-w-2xl text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
-                Para cada archivo sano encontrado en tus discos secundarios, PhotoAudit comprueba en
+                Para cada archivo sano encontrado en tus discos secundarios, PicReplant comprueba en
                 orden estas señales hasta encontrar correspondencia con tus fotos dañadas — y nunca
                 propone sustituir un archivo por otro de extensión distinta.
               </p>
@@ -711,7 +711,7 @@ export function UserGuideView({
                 Ejemplo gráfico: qué ocurre al sustituir una foto dañada
               </h2>
               <p className="max-w-2xl text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
-                Cuando PhotoAudit encuentra repuestos sanos, los muestra lado a lado para que
+                Cuando PicReplant encuentra repuestos sanos, los muestra lado a lado para que
                 verifiques visualmente la calidad. Prueba el botón inferior para ver cómo actúa la
                 carpeta de seguridad <span className="font-mono">_cuarentena/</span>.
               </p>
@@ -823,7 +823,7 @@ export function UserGuideView({
                         </div>
                       </div>
                       <p className="text-xs leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
-                        En futuros análisis PhotoAudit ignora automáticamente{' '}
+                        En futuros análisis PicReplant ignora automáticamente{' '}
                         <span className="font-mono">_cuarentena/</span> y tu foto reparada ya
                         aparecerá como <strong className="text-[#16A34A] dark:text-[#4ADE80]">sana</strong>.
                         Si hay varios repuestos para la misma foto, solo tienes que elegir el mejor.

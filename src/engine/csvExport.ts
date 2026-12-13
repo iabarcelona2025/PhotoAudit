@@ -151,7 +151,7 @@ export function buildSafeReplacementShellScript(
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     '',
-    '# Script generado por PhotoAudit (100 % local, sin borrados)',
+    '# Script generado por PicReplant (100 % local, sin borrados)',
     '# 1) Respalda cada foto dañada en <CARPETA_PRINCIPAL>/_cuarentena/',
     '# 2) Copia la foto sana desde <CARPETA_RESPALDO> en su lugar',
     '',

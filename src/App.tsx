@@ -6,6 +6,7 @@ import { ReplacementsStudioView } from './components/ReplacementsStudioView';
 import { Step1AnalyzerView } from './components/Step1AnalyzerView';
 import { Step2BackupHunterView } from './components/Step2BackupHunterView';
 import { ActiveView, TopBar } from './components/TopBar';
+import { UserGuideView } from './components/UserGuideView';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import { useAuth } from './firebase/authContext';
 import {
@@ -101,6 +102,8 @@ const IDLE_PROGRESS: ScanProgress = {
   matchesFoundLive: 0,
   isRescan: false,
   etaFinishAtMs: null,
+  etaConfidence: 'warming',
+  filesPerSec: null,
 };
 
 interface ToastNotice {
@@ -232,8 +235,6 @@ export default function App() {
   const abortStep2Ref = useRef<AbortController | null>(null);
   const primaryRootPathRef = useRef(primaryRootPath);
   primaryRootPathRef.current = primaryRootPath;
-  const configRef = useRef(config);
-  configRef.current = config;
 
   // Firebase Auth & per-user cloud workspace state
   const { user, authReady, isVerified, signOutUser } = useAuth();
@@ -248,6 +249,36 @@ export default function App() {
   const [savedAnalyses, setSavedAnalyses] = useState<CloudSavedAnalysisData[]>([]);
   const [auditHistory, setAuditHistory] = useState<AuditHistoryEventData[]>([]);
   const [isLoadingCloudWorkspace, setIsLoadingCloudWorkspace] = useState(false);
+
+  const activeRecoverySession = useMemo(
+    () => recoverySessions.find((s) => s.id === activeSessionId) ?? null,
+    [recoverySessions, activeSessionId]
+  );
+
+  // When a recovery session is active, its matching criteria always take precedence over Step 2 defaults
+  const effectiveConfig = useMemo<ScanConfig>(() => {
+    if (!activeRecoverySession) return config;
+    const ms = activeRecoverySession.matchSettings;
+    return {
+      ...config,
+      maxDHashDistance: ms.maxDHashDistance,
+      maxTopDHashDistance: ms.maxTopDHashDistance,
+      minReplacementScalePercent: ms.minReplacementScalePercent,
+      matchByFilename: ms.matchByFilename,
+    };
+  }, [activeRecoverySession, config]);
+
+  const configRef = useRef(effectiveConfig);
+  configRef.current = effectiveConfig;
+  const sessionMatchSaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sessionMatchSaveTimerRef.current !== null) {
+        window.clearTimeout(sessionMatchSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadCloudWorkspace = useCallback(async () => {
     if (!authReady) return;
@@ -442,25 +473,29 @@ export default function App() {
         let suspect = 0;
         let damaged = 0;
         const etaTracker = new ScanEtaTracker(files);
+        etaTracker.start();
+        let lastProgressCommitMs = 0;
+        let lastYieldMs = performance.now();
+
+        setStep1Progress({
+          phase: 'analyzing',
+          message: `Analizando: ${files[0].relativePath}`,
+          current: 0,
+          total: files.length,
+          skippedQuarantine: skippedQuarantineCount,
+          healthyCount: 0,
+          suspectCount: 0,
+          damagedCount: 0,
+          matchesFoundLive: 0,
+          isRescan,
+          etaFinishAtMs: null,
+          etaConfidence: 'warming',
+          filesPerSec: null,
+        });
 
         for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
           const entry = files[i];
-          const fileStartMs = performance.now();
-
-          setStep1Progress({
-            phase: 'analyzing',
-            message: `Analizando: ${entry.relativePath}`,
-            current: i,
-            total: files.length,
-            skippedQuarantine: skippedQuarantineCount,
-            healthyCount: healthy,
-            suspectCount: suspect,
-            damagedCount: damaged,
-            matchesFoundLive: 0,
-            isRescan,
-            etaFinishAtMs: etaTracker.getCurrentEtaFinishAtMs(),
-          });
 
           let foundProblemThisStep = false;
           try {
@@ -512,14 +547,43 @@ export default function App() {
             });
           }
 
-          etaTracker.recordFileDone(i, performance.now() - fileStartMs);
+          if ((i + 1) % 3 === 0 || performance.now() - lastYieldMs >= 45) {
+            await new Promise((r) => setTimeout(r, 0));
+            lastYieldMs = performance.now();
+          }
+
+          const eta = etaTracker.recordFileDone(i);
+          const nowPerf = performance.now();
 
           if (foundProblemThisStep || i < 20 || (i + 1) % 3 === 0 || i === files.length - 1) {
             setPrimaryPhotos([...results]);
           }
 
-          if ((i + 1) % 3 === 0) {
-            await new Promise((r) => setTimeout(r, 0));
+          if (
+            nowPerf - lastProgressCommitMs >= 85 ||
+            foundProblemThisStep ||
+            i < 4 ||
+            i === files.length - 1
+          ) {
+            lastProgressCommitMs = nowPerf;
+            const nextEntry = files[i + 1];
+            setStep1Progress({
+              phase: 'analyzing',
+              message: nextEntry
+                ? `Analizando: ${nextEntry.relativePath}`
+                : `Finalizando análisis de "${adapter.label}"…`,
+              current: i + 1,
+              total: files.length,
+              skippedQuarantine: skippedQuarantineCount,
+              healthyCount: healthy,
+              suspectCount: suspect,
+              damagedCount: damaged,
+              matchesFoundLive: 0,
+              isRescan,
+              etaFinishAtMs: eta.etaFinishAtMs,
+              etaConfidence: eta.confidence,
+              filesPerSec: eta.filesPerSec,
+            });
           }
         }
 
@@ -793,25 +857,30 @@ export default function App() {
         let matchesFoundLive = 0;
         const seenCandidateIds = new Set<string>();
         const etaTracker = new ScanEtaTracker(files);
+        etaTracker.start();
+        let lastProgressCommitMs = 0;
+        let lastYieldMs = performance.now();
+
+        setStep2Progress({
+          phase: 'analyzing',
+          message: `Buscando repuestos en "${effectiveLabel}": ${files[0].relativePath}`,
+          current: 0,
+          total: files.length,
+          skippedQuarantine: skippedQuarantineCount,
+          healthyCount: 0,
+          suspectCount: 0,
+          damagedCount: 0,
+          matchesFoundLive: 0,
+          isRescan,
+          etaFinishAtMs: null,
+          etaConfidence: 'warming',
+          filesPerSec: null,
+        });
 
         for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
           const entry = files[i];
-          const fileStartMs = performance.now();
-
-          setStep2Progress({
-            phase: 'analyzing',
-            message: `Buscando repuestos en "${effectiveLabel}": ${entry.relativePath}`,
-            current: i,
-            total: files.length,
-            skippedQuarantine: skippedQuarantineCount,
-            healthyCount: healthy,
-            suspectCount: suspect,
-            damagedCount: damaged,
-            matchesFoundLive,
-            isRescan,
-            etaFinishAtMs: etaTracker.getCurrentEtaFinishAtMs(),
-          });
+          let foundNewMatchThisStep = false;
 
           try {
             const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
@@ -837,6 +906,7 @@ export default function App() {
 
                   if (!seenCandidateIds.has(candidateId)) {
                     seenCandidateIds.add(candidateId);
+                    foundNewMatchThisStep = true;
                     setReplacements((prev) => {
                       if (prev.some((existing) => existing.id === candidateId)) {
                         return prev;
@@ -862,10 +932,39 @@ export default function App() {
             damaged++;
           }
 
-          etaTracker.recordFileDone(i, performance.now() - fileStartMs);
-
-          if ((i + 1) % 3 === 0) {
+          if ((i + 1) % 3 === 0 || performance.now() - lastYieldMs >= 45) {
             await new Promise((r) => setTimeout(r, 0));
+            lastYieldMs = performance.now();
+          }
+
+          const eta = etaTracker.recordFileDone(i);
+          const nowPerf = performance.now();
+
+          if (
+            nowPerf - lastProgressCommitMs >= 85 ||
+            foundNewMatchThisStep ||
+            i < 4 ||
+            i === files.length - 1
+          ) {
+            lastProgressCommitMs = nowPerf;
+            const nextEntry = files[i + 1];
+            setStep2Progress({
+              phase: 'analyzing',
+              message: nextEntry
+                ? `Buscando repuestos en "${effectiveLabel}": ${nextEntry.relativePath}`
+                : `Finalizando búsqueda en "${effectiveLabel}"…`,
+              current: i + 1,
+              total: files.length,
+              skippedQuarantine: skippedQuarantineCount,
+              healthyCount: healthy,
+              suspectCount: suspect,
+              damagedCount: damaged,
+              matchesFoundLive,
+              isRescan,
+              etaFinishAtMs: eta.etaFinishAtMs,
+              etaConfidence: eta.confidence,
+              filesPerSec: eta.filesPerSec,
+            });
           }
         }
 
@@ -1452,21 +1551,21 @@ export default function App() {
   const handleSelectUniversalBackup = useCallback(
     (files: FileList) => {
       const adapter = new BrowserFileListAdapter(files);
-      void runBackupScan(adapter, config);
+      void runBackupScan(adapter, configRef.current);
     },
-    [config, runBackupScan]
+    [runBackupScan]
   );
 
   const handleSelectNativeBackup = useCallback(async () => {
     setStep2Error(null);
     try {
       const adapter = await pickNativeDirectory('photoaudit-backup-dir');
-      await runBackupScan(adapter, config);
+      await runBackupScan(adapter, configRef.current);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setStep2Error(err instanceof Error ? err.message : 'No se pudo abrir el segundo disco.');
     }
-  }, [config, runBackupScan]);
+  }, [runBackupScan]);
 
   const handleLoadSimulation = useCallback(async () => {
     setStep1Error(null);
@@ -1475,23 +1574,23 @@ export default function App() {
       simBackupRef.current = backup;
       setHasSimBackup(true);
       setActiveView('analizar');
-      await runPrimaryScan(primary, config);
+      await runPrimaryScan(primary, configRef.current);
     } catch (err) {
       setStep1Error(
         err instanceof Error ? err.message : 'No se pudo cargar la simulación de prueba.'
       );
     }
-  }, [config, runPrimaryScan]);
+  }, [runPrimaryScan]);
 
   const handleRunSimulationBackup = useCallback(() => {
     if (!simBackupRef.current) return;
-    void runBackupScan(simBackupRef.current, config);
-  }, [config, runBackupScan]);
+    void runBackupScan(simBackupRef.current, configRef.current);
+  }, [runBackupScan]);
 
   const handleRescanPrimary = useCallback(() => {
     if (!primaryAdapter) return;
-    void runPrimaryScan(primaryAdapter, config, true);
-  }, [primaryAdapter, config, runPrimaryScan]);
+    void runPrimaryScan(primaryAdapter, configRef.current, true);
+  }, [primaryAdapter, runPrimaryScan]);
 
   const handleRescanBackup = useCallback(
     (targetLabel?: string) => {
@@ -1502,9 +1601,9 @@ export default function App() {
       // Clear previous matches for this backup folder immediately so the list empties and refills live
       setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== label));
       setActiveMatchId((curr) => (curr && curr.includes(`::${label}::`) ? null : curr));
-      void runBackupScan(adapter, config, false, true, { labelOverride: label });
+      void runBackupScan(adapter, configRef.current, false, true, { labelOverride: label });
     },
-    [scannedBackupLabels, backupAdaptersByLabel, config, runBackupScan]
+    [scannedBackupLabels, backupAdaptersByLabel, runBackupScan]
   );
 
   const handleResetConfig = useCallback(() => {
@@ -2048,6 +2147,8 @@ export default function App() {
                       patch.lastReplacedCount !== undefined
                         ? patch.lastReplacedCount
                         : s.lastReplacedCount,
+                    matchSettings:
+                      patch.matchSettings !== undefined ? patch.matchSettings : s.matchSettings,
                     updatedAtIso: new Date().toISOString(),
                     updatedAtMs: Date.now(),
                   }
@@ -2152,13 +2253,69 @@ export default function App() {
       setBackupQueue(restoredQueue);
       setActiveView(jumpToStep);
 
+      const simPct = Math.round(((64 - sess.matchSettings.maxDHashDistance) / 64) * 100);
       showToast(
         restoredQueue.length > 0
-          ? `Sesión "${sess.name}" activada (${readyCount}/${restoredQueue.length} discos de recuperación con acceso directo).`
-          : `Sesión "${sess.name}" activada.`
+          ? `Sesión "${sess.name}" activada (${readyCount}/${restoredQueue.length} discos listos · Similitud ≥ ${simPct}%).`
+          : `Sesión "${sess.name}" activada (Similitud ≥ ${simPct}%).`
       );
     },
     [backupAdaptersByLabel, recoverySessions, showToast]
+  );
+
+  // Step 2 matching control updates: when a session is active, update & debounce-save that session's own properties
+  const handleUpdateStep2Config = useCallback(
+    (patch: Partial<ScanConfig>) => {
+      const hasMatchField =
+        patch.maxDHashDistance !== undefined ||
+        patch.maxTopDHashDistance !== undefined ||
+        patch.minReplacementScalePercent !== undefined ||
+        patch.matchByFilename !== undefined;
+
+      if (!activeRecoverySession || !hasMatchField) {
+        setConfig((prev) => ({ ...prev, ...patch }));
+        return;
+      }
+
+      const nextMatchSettings = {
+        maxDHashDistance:
+          patch.maxDHashDistance ?? activeRecoverySession.matchSettings.maxDHashDistance,
+        maxTopDHashDistance:
+          patch.maxTopDHashDistance ?? activeRecoverySession.matchSettings.maxTopDHashDistance,
+        minReplacementScalePercent:
+          patch.minReplacementScalePercent ??
+          activeRecoverySession.matchSettings.minReplacementScalePercent,
+        matchByFilename:
+          patch.matchByFilename ?? activeRecoverySession.matchSettings.matchByFilename,
+      };
+
+      const targetSessionId = activeRecoverySession.id;
+      setRecoverySessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId ? { ...s, matchSettings: nextMatchSettings } : s
+        )
+      );
+
+      // Update any non-matching keys in global config if present
+      setConfig((prev) => ({ ...prev, ...patch }));
+
+      // Debounce-persist to Firestore so slider drags perform a single write
+      if (user && isVerified) {
+        if (sessionMatchSaveTimerRef.current !== null) {
+          window.clearTimeout(sessionMatchSaveTimerRef.current);
+        }
+        const uid = user.uid;
+        sessionMatchSaveTimerRef.current = window.setTimeout(() => {
+          sessionMatchSaveTimerRef.current = null;
+          void updateRecoverySession(uid, targetSessionId, {
+            matchSettings: nextMatchSettings,
+          }).catch(() => {
+            // Silently ignore transient offline debounce failure; UI retains latest state
+          });
+        }, 1200);
+      }
+    },
+    [activeRecoverySession, isVerified, user]
   );
 
   const handleSyncActiveSessionFromWorkspace = useCallback(async () => {
@@ -2325,7 +2482,7 @@ export default function App() {
   }, [problemPhotos, primaryRootPath, primaryLabel, showToast]);
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#14171F] transition-colors duration-150 dark:bg-[#121316] dark:text-[#F1F3F5]">
+    <div className="min-h-screen bg-[#D7DCE4] text-[#14171F] transition-colors duration-150 dark:bg-[#121316] dark:text-[#F1F3F5]">
       <TopBar
         activeView={activeView}
         onSelectView={handleSelectView}
@@ -2404,7 +2561,9 @@ export default function App() {
             onChangeBackupRootPath={(label, path) =>
               setBackupRootPaths((prev) => ({ ...prev, [label]: path }))
             }
-            config={config}
+            config={effectiveConfig}
+            activeSessionName={activeRecoverySession?.name ?? null}
+            onOpenSessions={() => setActiveView('cuenta')}
             progress={step2Progress}
             errorBanner={step2Error}
             sameFolderWarning={
@@ -2420,13 +2579,13 @@ export default function App() {
               if (!sameFolderWarning) return;
               const adapterToScan = sameFolderWarning.adapter;
               setSameFolderWarning(null);
-              void runBackupScan(adapterToScan, config, true);
+              void runBackupScan(adapterToScan, configRef.current, true);
             }}
             hasSimulationBackup={hasSimBackup}
             backupQueue={backupQueue}
             savedBatchPresets={savedBatchPresets}
             isBatchRunning={isBatchRunning}
-            onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+            onUpdateConfig={handleUpdateStep2Config}
             onSelectUniversalBackup={handleSelectUniversalBackup}
             onSelectNativeBackup={() => void handleSelectNativeBackup()}
             onEnqueueNativeBackup={() => void handleEnqueueNativeBackup()}
@@ -2496,6 +2655,12 @@ export default function App() {
                 : 'none'
             }
             currentRecoveryDisks={collectCurrentRecoveryDisks()}
+            currentMatchSettings={{
+              maxDHashDistance: effectiveConfig.maxDHashDistance,
+              maxTopDHashDistance: effectiveConfig.maxTopDHashDistance,
+              minReplacementScalePercent: effectiveConfig.minReplacementScalePercent,
+              matchByFilename: effectiveConfig.matchByFilename,
+            }}
             onOpenAuthModal={() => setAuthModalOpen(true)}
             onCreateSession={handleCreateRecoverySession}
             onUpdateSession={handleUpdateRecoverySession}
@@ -2513,6 +2678,15 @@ export default function App() {
             onToast={showToast}
           />
         )}
+
+        {activeView === 'guia' && (
+          <UserGuideView
+            onGoToStep1={() => setActiveView('analizar')}
+            onGoToStep2={() => setActiveView('buscar')}
+            onGoToSessions={() => setActiveView('cuenta')}
+            onLoadSimulation={() => void handleLoadSimulation()}
+          />
+        )}
       </main>
 
       <AuthModal
@@ -2528,10 +2702,10 @@ export default function App() {
           aria-live="polite"
           className={`fixed bottom-5 right-5 z-50 flex max-w-md items-center gap-3 rounded-lg border px-4 py-3 text-xs font-medium shadow-lg ${
             toast.tone === 'error'
-              ? 'border-[#DC2626]/50 bg-[#FFFFFF] text-[#DC2626] dark:bg-[#1E1517] dark:text-[#FCA5A5]'
+              ? 'border-[#DC2626]/50 bg-[#E6EBF1] text-[#DC2626] dark:bg-[#1E1517] dark:text-[#FCA5A5]'
               : toast.tone === 'alert'
-                ? 'border-[#2563EB]/60 bg-[#FFFFFF] text-[#14171F] dark:bg-[#161D2B] dark:text-[#F1F3F5]'
-                : 'border-[#E2E5EC] bg-[#FFFFFF] text-[#14171F] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5]'
+                ? 'border-[#2563EB]/60 bg-[#E6EBF1] text-[#14171F] dark:bg-[#161D2B] dark:text-[#F1F3F5]'
+                : 'border-[#C1C9D6] bg-[#E6EBF1] text-[#14171F] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5]'
           }`}
         >
           {toast.tone === 'alert' && (

@@ -143,6 +143,8 @@ export interface ScanProgress {
   matchesFoundLive: number;
   isRescan?: boolean;
   etaFinishAtMs?: number | null;
+  etaConfidence?: 'warming' | 'estimating' | 'calibrated';
+  filesPerSec?: number | null;
   errorMessage?: string;
 }
 

@@ -102,6 +102,57 @@ export interface RecoverySessionDisk {
   handle?: FSADirectoryHandle;
 }
 
+export interface RecoverySessionMatchSettings {
+  maxDHashDistance: number;
+  maxTopDHashDistance: number;
+  minReplacementScalePercent: number;
+  matchByFilename: boolean;
+}
+
+export const DEFAULT_SESSION_MATCH_SETTINGS: RecoverySessionMatchSettings = {
+  maxDHashDistance: 10,
+  maxTopDHashDistance: 9,
+  minReplacementScalePercent: 25,
+  matchByFilename: true,
+};
+
+export function sanitizeSessionMatchSettings(
+  raw: Partial<RecoverySessionMatchSettings> | Record<string, unknown> | null | undefined
+): RecoverySessionMatchSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SESSION_MATCH_SETTINGS };
+  }
+  const rawDist = typeof raw.maxDHashDistance === 'number' && Number.isFinite(raw.maxDHashDistance)
+    ? Math.round(raw.maxDHashDistance)
+    : DEFAULT_SESSION_MATCH_SETTINGS.maxDHashDistance;
+  const maxDHashDistance = Math.max(2, Math.min(19, rawDist));
+
+  const rawTopDist =
+    typeof raw.maxTopDHashDistance === 'number' && Number.isFinite(raw.maxTopDHashDistance)
+      ? Math.round(raw.maxTopDHashDistance)
+      : Math.max(2, maxDHashDistance - 1);
+  const maxTopDHashDistance = Math.max(2, Math.min(19, rawTopDist));
+
+  const rawScale =
+    typeof raw.minReplacementScalePercent === 'number' &&
+    Number.isFinite(raw.minReplacementScalePercent)
+      ? Math.round(raw.minReplacementScalePercent)
+      : DEFAULT_SESSION_MATCH_SETTINGS.minReplacementScalePercent;
+  const minReplacementScalePercent = Math.max(0, Math.min(100, rawScale));
+
+  const matchByFilename =
+    typeof raw.matchByFilename === 'boolean'
+      ? raw.matchByFilename
+      : DEFAULT_SESSION_MATCH_SETTINGS.matchByFilename;
+
+  return {
+    maxDHashDistance,
+    maxTopDHashDistance,
+    minReplacementScalePercent,
+    matchByFilename,
+  };
+}
+
 export interface RecoverySessionData {
   id: string;
   userId: string;
@@ -113,6 +164,7 @@ export interface RecoverySessionData {
   lastAnalyzedCount: number;
   lastProblemCount: number;
   lastReplacedCount: number;
+  matchSettings: RecoverySessionMatchSettings;
   createdAtIso: string;
   updatedAtIso: string;
   updatedAtMs: number;
@@ -339,6 +391,9 @@ export async function listRecoverySessions(uid: string): Promise<RecoverySession
         lastAnalyzedCount: sanitizeNonNegInt(d.lastAnalyzedCount),
         lastProblemCount: sanitizeNonNegInt(d.lastProblemCount),
         lastReplacedCount: sanitizeNonNegInt(d.lastReplacedCount),
+        matchSettings: sanitizeSessionMatchSettings(
+          d.matchSettings as Record<string, unknown> | undefined
+        ),
         createdAtIso: created.iso,
         updatedAtIso: updated.iso,
         updatedAtMs: updated.ms,
@@ -356,6 +411,7 @@ export interface CreateRecoverySessionInput {
   notes?: string;
   primaryDisk: RecoverySessionPrimaryDisk;
   recoveryDisks: RecoverySessionDisk[];
+  matchSettings?: RecoverySessionMatchSettings;
   lastAnalyzedCount?: number;
   lastProblemCount?: number;
   lastReplacedCount?: number;
@@ -403,6 +459,7 @@ export async function createRecoverySession(
   const lastAnalyzedCount = sanitizeNonNegInt(input.lastAnalyzedCount);
   const lastProblemCount = sanitizeNonNegInt(input.lastProblemCount);
   const lastReplacedCount = sanitizeNonNegInt(input.lastReplacedCount);
+  const cleanMatchSettings = sanitizeSessionMatchSettings(input.matchSettings);
 
   try {
     await setDoc(doc(db, 'users', uid, 'recoverySessions', sessionId), {
@@ -420,6 +477,7 @@ export async function createRecoverySession(
       lastAnalyzedCount,
       lastProblemCount,
       lastReplacedCount,
+      matchSettings: cleanMatchSettings,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -438,6 +496,7 @@ export async function createRecoverySession(
       lastAnalyzedCount,
       lastProblemCount,
       lastReplacedCount,
+      matchSettings: cleanMatchSettings,
       createdAtIso: now.toISOString(),
       updatedAtIso: now.toISOString(),
       updatedAtMs: now.getTime(),
@@ -452,6 +511,7 @@ export interface UpdateRecoverySessionPatch {
   notes?: string;
   primaryDisk?: RecoverySessionPrimaryDisk;
   recoveryDisks?: RecoverySessionDisk[];
+  matchSettings?: RecoverySessionMatchSettings;
   lastAnalyzedCount?: number;
   lastProblemCount?: number;
   lastReplacedCount?: number;
@@ -518,6 +578,9 @@ export async function updateRecoverySession(
   }
   if (patch.lastReplacedCount !== undefined) {
     payload.lastReplacedCount = sanitizeNonNegInt(patch.lastReplacedCount);
+  }
+  if (patch.matchSettings !== undefined) {
+    payload.matchSettings = sanitizeSessionMatchSettings(patch.matchSettings);
   }
 
   try {

@@ -30,15 +30,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F6F7F9] px-4 dark:bg-[#121316]">
-          <div className="w-full max-w-md rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-6 text-center shadow-sm dark:border-[#262930] dark:bg-[#1A1C20]">
+        <div className="flex min-h-screen items-center justify-center bg-[#D7DCE4] px-4 dark:bg-[#121316]">
+          <div className="w-full max-w-md rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-6 text-center shadow-sm dark:border-[#262930] dark:bg-[#1A1C20]">
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[#DC2626]/10 text-[#DC2626] dark:text-[#F87171]">
               <AlertTriangle className="h-5 w-5" />
             </div>
             <h1 className="font-display text-lg font-bold text-[#14171F] dark:text-[#F1F3F5]">
               Algo salió mal en PhotoAudit
             </h1>
-            <p className="mt-2 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+            <p className="mt-2 text-xs text-[#47505E] dark:text-[#9BA1AE]">
               Se ha detenido la pantalla para proteger tus datos. Puedes recargar la aplicación para
               continuar.
             </p>

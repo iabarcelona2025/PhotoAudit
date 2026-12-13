@@ -209,7 +209,10 @@ export function ReplacementsStudioView({
   const [primaryUrl, setPrimaryUrl] = useState<string | null>(null);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
   const [justReplacedId, setJustReplacedId] = useState<string | null>(null);
+  const [lastCompletedId, setLastCompletedId] = useState<string | null>(null);
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const queueListRef = useRef<HTMLUListElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
 
   const clearPendingAutoAdvance = () => {
     if (autoAdvanceTimerRef.current !== null) {
@@ -343,6 +346,7 @@ export function ReplacementsStudioView({
 
   const showReplacedAndAdvance = (matchId: string) => {
     clearPendingAutoAdvance();
+    setLastCompletedId(matchId);
     setJustReplacedId(matchId);
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
@@ -350,6 +354,72 @@ export function ReplacementsStudioView({
       selectNextInListRef.current(matchId, 'replace');
     }, 260);
   };
+
+  // Smoothly advance scroll inside the left sidebar queue so the last completed item
+  // and the newly active item always stay visible without jumping the outer page.
+  useEffect(() => {
+    const listEl = queueListRef.current;
+    if (!listEl) return;
+
+    // During batch replacement, follow the item currently being processed
+    let focusId: string | null = activeMatch?.id ?? null;
+    if (batchProgress?.currentName) {
+      const batchItem = visibleList.find(
+        (m) => m.problemPhoto.name === batchProgress.currentName
+      );
+      if (batchItem) {
+        focusId = batchItem.id;
+      }
+    }
+
+    if (!focusId) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const container = queueListRef.current;
+      const activeEl = itemRefs.current.get(focusId!);
+      if (!container || !activeEl) return;
+
+      const listRect = container.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      const activeTop = activeRect.top - listRect.top + container.scrollTop;
+      const activeBottom = activeTop + activeRect.height;
+
+      let groupTop = activeTop;
+      let groupBottom = activeBottom;
+
+      const doneEl = lastCompletedId ? itemRefs.current.get(lastCompletedId) : null;
+      if (doneEl && doneEl !== activeEl) {
+        const doneRect = doneEl.getBoundingClientRect();
+        const doneTop = doneRect.top - listRect.top + container.scrollTop;
+        const doneBottom = doneTop + doneRect.height;
+        const combinedTop = Math.min(activeTop, doneTop);
+        const combinedBottom = Math.max(activeBottom, doneBottom);
+        if (combinedBottom - combinedTop <= container.clientHeight - 24) {
+          groupTop = combinedTop;
+          groupBottom = combinedBottom;
+        }
+      }
+
+      const padTop = 10;
+      const padBottom = Math.min(84, Math.floor(container.clientHeight * 0.16));
+      const viewTop = container.scrollTop;
+      const viewBottom = viewTop + container.clientHeight;
+
+      let nextScrollTop: number | null = null;
+      if (groupTop < viewTop + padTop) {
+        nextScrollTop = Math.max(0, groupTop - padTop);
+      } else if (groupBottom > viewBottom - padBottom) {
+        const desired = groupBottom + padBottom - container.clientHeight;
+        nextScrollTop = Math.max(0, Math.min(desired, groupTop - padTop));
+      }
+
+      if (nextScrollTop !== null && Math.abs(nextScrollTop - viewTop) > 2) {
+        container.scrollTo({ top: nextScrollTop, behavior: 'smooth' });
+      }
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeMatch?.id, lastCompletedId, batchProgress?.currentName, visibleList]);
 
   const exportableMatches = useMemo(() => {
     const confirmed = replacements.filter(
@@ -510,12 +580,12 @@ export function ReplacementsStudioView({
   if (replacements.length === 0) {
     return (
       <div className="mx-auto max-w-[820px] px-4 py-14 text-center sm:px-6">
-        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
-          <ShieldCheck className="mx-auto h-9 w-9 text-[#5A6270] dark:text-[#9BA1AE]" />
+        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
+          <ShieldCheck className="mx-auto h-9 w-9 text-[#47505E] dark:text-[#9BA1AE]" />
           <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
             Todavía no se han encontrado repuestos
           </h2>
-          <p className="text-sm text-[#5A6270] dark:text-[#9BA1AE]">
+          <p className="text-sm text-[#47505E] dark:text-[#9BA1AE]">
             Conecta un segundo disco o carpeta de respaldo en el Paso 2 para localizar copias sanas
             que puedan sustituir a las fotos dañadas.
           </p>
@@ -540,12 +610,12 @@ export function ReplacementsStudioView({
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
       {/* Top export & controls bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E5EC] pb-4 dark:border-[#262930]">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#C1C9D6] pb-4 dark:border-[#262930]">
         <div className="space-y-0.5">
           <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
             Repuestos sanos encontrados ({visibleList.length})
           </h2>
-          <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+          <p className="text-xs text-[#47505E] dark:text-[#9BA1AE]">
             Verifica lado a lado cada coincidencia, confirma los repuestos válidos y descarga la
             lista o el script seguro con cuarentena.
           </p>
@@ -557,7 +627,7 @@ export function ReplacementsStudioView({
               type="button"
               disabled={Boolean(batchProgress) || selectedBatchMatches.length === 0}
               onClick={() => void onReplaceBatchOnDisk(selectedBatchMatches, keepQuarantineBackup)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#47505E] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
               title={
                 selectedBatchMatches.length === 0
                   ? 'Marca una o varias coincidencias en la lista izquierda para sustituirlas en lote'
@@ -573,7 +643,7 @@ export function ReplacementsStudioView({
           <button
             type="button"
             onClick={() => void handleCopyPairs()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
           >
             <Copy className="h-3.5 w-3.5" />
             Copiar lista
@@ -581,7 +651,7 @@ export function ReplacementsStudioView({
           <button
             type="button"
             onClick={handleDownloadTxt}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
           >
             <Download className="h-3.5 w-3.5" />
             .txt
@@ -589,7 +659,7 @@ export function ReplacementsStudioView({
           <button
             type="button"
             onClick={handleDownloadCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
           >
             <Download className="h-3.5 w-3.5" />
             .csv
@@ -612,7 +682,7 @@ export function ReplacementsStudioView({
             <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
               Copiando y sustituyendo en lote ({batchProgress.current} / {batchProgress.total})
             </span>
-            <span className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+            <span className="truncate font-mono text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
               {batchProgress.currentName}
             </span>
           </div>
@@ -630,12 +700,12 @@ export function ReplacementsStudioView({
       {/* Main Layout: Sidebar queue + Side-by-side comparator */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left column: Match queue + Batch selection */}
-        <aside className="space-y-2 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-3 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-3">
+        <aside className="space-y-2 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-3 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-3">
           <div className="flex items-center justify-between px-1 pb-1.5 text-xs">
             <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
               Coincidencias
             </span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
               <input
                 type="checkbox"
                 checked={showDiscarded}
@@ -648,7 +718,7 @@ export function ReplacementsStudioView({
 
           {/* Batch multi-select toolbar */}
           {eligibleForBatch.length > 0 && (
-            <div className="space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-2 text-[11px] dark:border-[#282B33] dark:bg-[#121316]">
+            <div className="space-y-2 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-2 text-[11px] dark:border-[#282B33] dark:bg-[#121316]">
               <div className="flex items-center justify-between gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#14171F] dark:text-[#E2E6EE]">
                   <input
@@ -675,7 +745,7 @@ export function ReplacementsStudioView({
                 type="button"
                 disabled={selectedBatchMatches.length === 0 || Boolean(batchProgress)}
                 onClick={() => void onReplaceBatchOnDisk(selectedBatchMatches, keepQuarantineBackup)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#16A34A] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#16A34A] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#15803D] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#47505E] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" />
                 {batchProgress
@@ -685,10 +755,11 @@ export function ReplacementsStudioView({
             </div>
           )}
 
-          <ul className="max-h-[600px] space-y-1.5 overflow-y-auto">
+          <ul ref={queueListRef} className="max-h-[600px] space-y-1.5 overflow-y-auto scroll-smooth pr-0.5">
             {visibleList.map((m) => {
               const selected = activeMatch?.id === m.id;
               const isReplaced = m.status === 'replaced_on_disk';
+              const isLastDone = lastCompletedId === m.id && !selected;
               const isDiscarded = m.status === 'discarded';
               const isCheckedForBatch = selectedBatchIds.has(m.id);
               const isExactName =
@@ -696,13 +767,24 @@ export function ReplacementsStudioView({
                 m.replacementPhoto.name.trim().toLowerCase();
 
               return (
-                <li key={m.id}>
+                <li
+                  key={m.id}
+                  ref={(el) => {
+                    if (el) {
+                      itemRefs.current.set(m.id, el);
+                    } else {
+                      itemRefs.current.delete(m.id);
+                    }
+                  }}
+                >
                   <div
                     className={`flex w-full items-center gap-2 rounded-lg border p-2 transition-colors ${
                       selected
                         ? 'border-[#2563EB] bg-[#2563EB]/8 dark:bg-[#2563EB]/15'
-                        : 'border-transparent hover:bg-[#F6F7F9] dark:hover:bg-[#22252C]'
-                    } ${isReplaced ? 'opacity-60' : ''}`}
+                        : isLastDone && isReplaced
+                          ? 'border-[#16A34A]/45 bg-[#16A34A]/[0.08] dark:border-[#4ADE80]/35 dark:bg-[#16A34A]/12'
+                          : 'border-transparent hover:bg-[#CED5DF] dark:hover:bg-[#22252C]'
+                    } ${isReplaced && !isLastDone ? 'opacity-60' : isReplaced ? 'opacity-85' : ''}`}
                   >
                     <input
                       type="checkbox"
@@ -749,8 +831,8 @@ export function ReplacementsStudioView({
                         <p
                           className={`truncate text-[11px] ${
                             isReplaced
-                              ? 'font-medium text-[#5A6270] dark:text-[#8A92A0]'
-                              : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                              ? 'font-medium text-[#47505E] dark:text-[#8A92A0]'
+                              : 'text-[#47505E] dark:text-[#9BA1AE]'
                           }`}
                         >
                           {isReplaced ? '✓ Sustituida en disco' : formatReplacementStatus(m.status)}
@@ -770,7 +852,7 @@ export function ReplacementsStudioView({
             <>
               {/* Viewer controls */}
               <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-3">
-                <div className="text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                <div className="text-xs text-[#47505E] dark:text-[#9BA1AE] tabular-nums">
                   <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                     {formatMatchMethodLabel(activeMatch.matchMethod)}
                   </span>
@@ -785,14 +867,14 @@ export function ReplacementsStudioView({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] p-0.5 dark:border-[#282B33] dark:bg-[#121316]">
+                  <div className="inline-flex rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] p-0.5 dark:border-[#282B33] dark:bg-[#121316]">
                     <button
                       type="button"
                       onClick={() => setViewMode('side_by_side')}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
                         viewMode === 'side_by_side'
                           ? 'bg-[#2563EB] text-white'
-                          : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                          : 'text-[#47505E] dark:text-[#9BA1AE]'
                       }`}
                     >
                       <Columns2 className="h-3.5 w-3.5" />
@@ -804,7 +886,7 @@ export function ReplacementsStudioView({
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
                         viewMode === 'curtain'
                           ? 'bg-[#2563EB] text-white'
-                          : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                          : 'text-[#47505E] dark:text-[#9BA1AE]'
                       }`}
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -816,7 +898,7 @@ export function ReplacementsStudioView({
                     <button
                       type="button"
                       onClick={() => setZoom100((z) => !z)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5]"
                     >
                       {zoom100 ? (
                         <Minimize2 className="h-3.5 w-3.5" />
@@ -831,8 +913,8 @@ export function ReplacementsStudioView({
 
               {/* Viewport (fixed height so the decision bar below never shifts vertically) */}
               {viewMode === 'curtain' ? (
-                <div className="flex h-[548px] flex-col gap-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
-                  <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                <div className="flex h-[548px] flex-col gap-3 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                  <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="shrink-0">Izquierda:</span>
                       <span
@@ -918,14 +1000,14 @@ export function ReplacementsStudioView({
               )}
 
               {/* Decision bar */}
-              <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+              <div className="space-y-3 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5">
                     {activeMatch.status === 'replaced_on_disk' ? (
                       <button
                         type="button"
                         disabled
-                        className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg bg-[#E2E5EC] px-4 py-2 text-xs font-semibold text-[#5A6270] dark:bg-[#262930] dark:text-[#8A92A0]"
+                        className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg bg-[#E2E5EC] px-4 py-2 text-xs font-semibold text-[#47505E] dark:bg-[#262930] dark:text-[#8A92A0]"
                       >
                         <Check className="h-3.5 w-3.5" />
                         Ya sustituida en disco
@@ -965,10 +1047,11 @@ export function ReplacementsStudioView({
                       onClick={() => {
                         clearPendingAutoAdvance();
                         setJustReplacedId(null);
+                        setLastCompletedId(activeMatch.id);
                         onConfirmMatch(activeMatch.id);
                         selectNextInList(activeMatch.id, 'confirm');
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#47505E] dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Confirmar como repuesto
@@ -987,14 +1070,14 @@ export function ReplacementsStudioView({
                         onDiscardMatch(activeMatch.id);
                         selectNextInList(activeMatch.id, 'discard');
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3.5 py-2 text-xs font-medium text-[#5A6270] hover:bg-[#F6F7F9] hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] px-3.5 py-2 text-xs font-medium text-[#47505E] hover:bg-[#CED5DF] hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
                     >
                       <X className="h-3.5 w-3.5" />
                       Descartar
                     </button>
                   </div>
 
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                     <input
                       type="checkbox"
                       checked={keepQuarantineBackup}
@@ -1034,10 +1117,10 @@ export function ReplacementsStudioView({
                           <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                             Este navegador bloquea la sustitución automática directa en disco
                           </p>
-                          <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                          <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                             Para que la app copie y sustituya automáticamente en 1 clic sin intervención manual, ábrela en <strong>Chrome</strong> o <strong>Edge</strong> (en Brave/Safari/Firefox el navegador impide escribir en carpetas locales).
                           </p>
-                          <p className="font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                          <p className="font-mono text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                             Origen (buena):{' '}
                             <span className="text-[#14171F] dark:text-[#E2E6EE]">
                               [{activeMatch.backupSourceLabel}] {activeMatch.replacementPhoto.relativePath}
@@ -1054,7 +1137,7 @@ export function ReplacementsStudioView({
                           type="button"
                           onClick={() => setShowReplacePanel(false)}
                           aria-label="Cerrar panel de sustitución"
-                          className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
+                          className="rounded p-1 text-[#47505E] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1074,7 +1157,7 @@ export function ReplacementsStudioView({
                         <button
                           type="button"
                           onClick={() => void handleCopySingleCommand(singleCmd)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-2 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                         >
                           {copiedCmd ? (
                             <Check className="h-3.5 w-3.5 text-[#16A34A]" />
@@ -1088,7 +1171,7 @@ export function ReplacementsStudioView({
                           <button
                             type="button"
                             onClick={() => void onConnectWritablePrimary()}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#2563EB]/10 dark:bg-[#1A1C20] dark:text-[#60A5FA]"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#E6EBF1] px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#2563EB]/10 dark:bg-[#1A1C20] dark:text-[#60A5FA]"
                           >
                             <HardDriveDownload className="h-3.5 w-3.5" />
                             Activar escritura directa en carpeta destino
@@ -1106,14 +1189,14 @@ export function ReplacementsStudioView({
                             setShowReplacePanel(false);
                             showReplacedAndAdvance(targetId);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-2 text-xs font-medium text-[#47505E] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
                         >
                           <Check className="h-3.5 w-3.5" />
                           Ya la sustituí
                         </button>
                       </div>
 
-                      <div className="rounded-md border border-[#E2E5EC] bg-[#F6F7F9] p-2.5 font-mono text-[11px] break-all text-[#14171F] select-all dark:border-[#282B33] dark:bg-[#121316] dark:text-[#D5D9E2]">
+                      <div className="rounded-md border border-[#C1C9D6] bg-[#D7DCE4] p-2.5 font-mono text-[11px] break-all text-[#14171F] select-all dark:border-[#282B33] dark:bg-[#121316] dark:text-[#D5D9E2]">
                         {singleCmd}
                       </div>
                     </div>
@@ -1122,7 +1205,7 @@ export function ReplacementsStudioView({
               </div>
 
               {/* Forensic row profile comparison */}
-              <div className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+              <div className="rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
                 <RowProfileChart
                   primary={activeMatch.problemPhoto}
                   secondary={activeMatch.replacementPhoto}
@@ -1130,7 +1213,7 @@ export function ReplacementsStudioView({
               </div>
             </>
           ) : (
-            <div className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-10 text-center text-sm text-[#5A6270] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
+            <div className="rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-10 text-center text-sm text-[#47505E] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
               Todas las coincidencias han sido descartadas. Activa "Ver descartados" o escanea otro
               disco en el Paso 2.
             </div>
@@ -1165,8 +1248,8 @@ function CompareCard({
         : 'text-[#DC2626] dark:text-[#F87171]';
 
   return (
-    <div className="flex h-[548px] flex-col rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] dark:border-[#282B33] dark:bg-[#1A1C20]">
-      <div className="flex h-[60px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E5EC] px-4 py-2 dark:border-[#282B33]">
+    <div className="flex h-[548px] flex-col rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] dark:border-[#282B33] dark:bg-[#1A1C20]">
+      <div className="flex h-[60px] shrink-0 items-center justify-between gap-2 border-b border-[#C1C9D6] px-4 py-2 dark:border-[#282B33]">
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]" title={label}>
             {label}
@@ -1188,7 +1271,7 @@ function CompareCard({
       </div>
 
       <div
-        className={`photo-canvas-bg relative flex h-[300px] w-full shrink-0 items-center justify-center border-b border-[#E2E5EC] dark:border-[#282B33] ${
+        className={`photo-canvas-bg relative flex h-[300px] w-full shrink-0 items-center justify-center border-b border-[#C1C9D6] dark:border-[#282B33] ${
           zoom100 ? 'overflow-auto' : 'overflow-hidden'
         } ${replacedVisual ? 'ring-2 ring-inset ring-[#16A34A] dark:ring-[#4ADE80]' : ''}`}
       >
@@ -1222,7 +1305,7 @@ function CompareCard({
           <span className="shrink-0">{record.format}</span>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto border-t border-[#E2E5EC] pt-2 pr-1 dark:border-[#282B33]">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto border-t border-[#C1C9D6] pt-2 pr-1 dark:border-[#282B33]">
           {record.findings.map((f, idx) => (
             <div key={`${f.code}-${idx}`} className="flex items-start gap-1.5 text-[11px]">
               {f.severity === 'error' ? (
@@ -1232,7 +1315,7 @@ function CompareCard({
               ) : (
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A] dark:text-[#4ADE80]" />
               )}
-              <span className="text-[#5A6270] dark:text-[#C5CAD6]">{f.label}</span>
+              <span className="text-[#47505E] dark:text-[#C5CAD6]">{f.label}</span>
             </div>
           ))}
         </div>

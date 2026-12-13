@@ -1,5 +1,15 @@
 import { FormEvent, useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Lock, Mail, User as UserIcon, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Lock,
+  Mail,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../firebase/authContext';
 import { FIREBASE_PROJECT_ID } from '../firebase/client';
 
@@ -20,6 +30,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsEmailSetup, setNeedsEmailSetup] = useState(false);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   if (!open) return null;
@@ -28,6 +40,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
     setError(null);
     setInfoMsg(null);
     setNeedsEmailSetup(false);
+    setUnauthorizedDomain(null);
+    setCopiedDomain(false);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -48,6 +62,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         } else {
           setError(res.error ?? 'No se pudo enviar el correo de recuperación.');
           setNeedsEmailSetup(Boolean(res.needsEmailProviderSetup));
+          setUnauthorizedDomain(res.unauthorizedDomain ?? null);
         }
         return;
       }
@@ -69,6 +84,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         } else {
           setError(res.error ?? 'No se pudo iniciar sesión.');
           setNeedsEmailSetup(Boolean(res.needsEmailProviderSetup));
+          setUnauthorizedDomain(res.unauthorizedDomain ?? null);
         }
       } else {
         const res = await registerWithEmail(displayName, email, password);
@@ -80,6 +96,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         } else {
           setError(res.error ?? 'No se pudo crear la cuenta.');
           setNeedsEmailSetup(Boolean(res.needsEmailProviderSetup));
+          setUnauthorizedDomain(res.unauthorizedDomain ?? null);
         }
       }
     } finally {
@@ -97,6 +114,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         onClose();
       } else {
         setError(res.error ?? 'No se pudo iniciar sesión con Google.');
+        setUnauthorizedDomain(res.unauthorizedDomain ?? null);
       }
     } finally {
       setBusy(false);
@@ -112,7 +130,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#282B33] dark:bg-[#1A1C20]"
+        className="w-full max-w-md rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-6 shadow-2xl dark:border-[#282B33] dark:bg-[#1A1C20]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -127,7 +145,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                   ? 'Crear cuenta personal'
                   : 'Recuperar contraseña'}
             </h2>
-            <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+            <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
               Guarda tus sesiones de recuperación, discos memorizados, análisis e histórico privado.
               Tus fotos nunca se suben a la nube.
             </p>
@@ -136,7 +154,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Cerrar ventana"
-            className="rounded-lg p-1.5 text-[#5A6270] hover:bg-[#F1F3F7] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#23262D] dark:hover:text-[#F1F3F5]"
+            className="rounded-lg p-1.5 text-[#47505E] hover:bg-[#CED5DF] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#23262D] dark:hover:text-[#F1F3F5]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -144,7 +162,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
         {/* Mode selector */}
         {tab !== 'reset' && (
-          <div className="mt-5 grid grid-cols-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-1 dark:border-[#262930] dark:bg-[#121316]">
+          <div className="mt-5 grid grid-cols-2 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-1 dark:border-[#262930] dark:bg-[#121316]">
             <button
               type="button"
               onClick={() => {
@@ -153,8 +171,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               }}
               className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
                 tab === 'login'
-                  ? 'bg-[#FFFFFF] text-[#14171F] shadow-xs dark:bg-[#23262D] dark:text-[#F1F3F5]'
-                  : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
+                  ? 'bg-[#E6EBF1] text-[#14171F] shadow-xs dark:bg-[#23262D] dark:text-[#F1F3F5]'
+                  : 'text-[#47505E] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
               }`}
             >
               Entrar
@@ -167,8 +185,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               }}
               className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
                 tab === 'register'
-                  ? 'bg-[#FFFFFF] text-[#14171F] shadow-xs dark:bg-[#23262D] dark:text-[#F1F3F5]'
-                  : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
+                  ? 'bg-[#E6EBF1] text-[#14171F] shadow-xs dark:bg-[#23262D] dark:text-[#F1F3F5]'
+                  : 'text-[#47505E] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
               }`}
             >
               Registrarse
@@ -183,7 +201,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               type="button"
               disabled={busy}
               onClick={() => void handleGoogle()}
-              className="mt-4 flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#14171F] transition-colors hover:bg-[#F6F7F9] disabled:opacity-50 dark:border-[#323640] dark:bg-[#16181C] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+              className="mt-4 flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-4 py-2.5 text-xs font-semibold text-[#14171F] transition-colors hover:bg-[#CED5DF] disabled:opacity-50 dark:border-[#323640] dark:bg-[#16181C] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
             >
               <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -232,7 +250,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Tu nombre"
-                  className="w-full rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                  className="w-full rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                 />
               </div>
             </div>
@@ -255,7 +273,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="nombre@correo.com"
-                className="w-full rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                className="w-full rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
               />
             </div>
           </div>
@@ -293,7 +311,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
-                  className="w-full rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                  className="w-full rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] py-2 pl-9 pr-3 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                 />
               </div>
             </div>
@@ -303,15 +321,55 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             <div className="rounded-lg border border-[#DC2626]/35 bg-[#DC2626]/8 p-3 text-xs text-[#B91C1C] dark:border-[#F87171]/35 dark:bg-[#DC2626]/15 dark:text-[#FCA5A5]">
               <div className="flex items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-1.5">
+                <div className="min-w-0 flex-1 space-y-2">
                   <p>{error}</p>
                   {needsEmailSetup && (
-                    <p className="text-[11px] opacity-90">
+                    <p className="break-all text-[11px] opacity-90">
                       Consola:{' '}
                       <span className="font-mono">
                         console.firebase.google.com/project/{FIREBASE_PROJECT_ID}/authentication/providers
                       </span>
                     </p>
+                  )}
+                  {unauthorizedDomain && (
+                    <div className="space-y-1.5 rounded-md border border-current/20 bg-black/5 p-2 text-[11px] dark:bg-black/20">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono font-semibold">
+                          {unauthorizedDomain}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(unauthorizedDomain);
+                              setCopiedDomain(true);
+                              window.setTimeout(() => setCopiedDomain(false), 2000);
+                            } catch {
+                              // Ignore clipboard errors
+                            }
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-current/30 px-2 py-0.5 font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          {copiedDomain ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copiar dominio
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <p className="break-all opacity-90">
+                        Consola:{' '}
+                        <span className="font-mono">
+                          console.firebase.google.com/project/{FIREBASE_PROJECT_ID}/authentication/settings
+                        </span>
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>
@@ -347,7 +405,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                 setTab('login');
                 resetFeedback();
               }}
-              className="w-full py-1 text-center text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+              className="w-full py-1 text-center text-xs font-medium text-[#47505E] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
             >
               Volver a iniciar sesión
             </button>

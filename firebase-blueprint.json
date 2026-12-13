@@ -349,6 +349,10 @@
           "type": "number",
           "description": "Total acumulado de sustituciones realizadas en esta sesión."
         },
+        "matchSettings": {
+          "type": "object",
+          "description": "Preferencias de emparejamiento propias de la sesión ({ maxDHashDistance: 2..19, maxTopDHashDistance: 2..19, minReplacementScalePercent: 0..100, matchByFilename: boolean }) que prevalecen cuando la sesión está activa."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

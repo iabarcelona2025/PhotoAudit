@@ -53,6 +53,8 @@ interface Step2BackupHunterViewProps {
   backupRootPaths: Record<string, string>;
   onChangeBackupRootPath: (label: string, path: string) => void;
   config: ScanConfig;
+  activeSessionName?: string | null;
+  onOpenSessions?: () => void;
   progress: ScanProgress;
   errorBanner: string | null;
   sameFolderWarning: { label: string; exactOsMatch: boolean } | null;
@@ -96,6 +98,8 @@ export function Step2BackupHunterView({
   backupRootPaths,
   onChangeBackupRootPath,
   config,
+  activeSessionName,
+  onOpenSessions,
   progress,
   errorBanner,
   sameFolderWarning,
@@ -201,12 +205,12 @@ export function Step2BackupHunterView({
   if (problemPhotos.length === 0) {
     return (
       <div className="mx-auto max-w-[820px] px-4 py-14 text-center sm:px-6">
-        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
-          <HardDrive className="mx-auto h-9 w-9 text-[#5A6270] dark:text-[#9BA1AE]" />
+        <div className="mx-auto max-w-md space-y-4 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-8 dark:border-[#282B33] dark:bg-[#1A1C20]">
+          <HardDrive className="mx-auto h-9 w-9 text-[#47505E] dark:text-[#9BA1AE]" />
           <h2 className="text-lg font-semibold text-[#14171F] dark:text-[#F1F3F5]">
             Primero analiza una carpeta en el Paso 1
           </h2>
-          <p className="text-sm text-[#5A6270] dark:text-[#9BA1AE]">
+          <p className="text-sm text-[#47505E] dark:text-[#9BA1AE]">
             {primaryLabel
               ? `No hay fotos con errores registradas en "${primaryLabel}", por lo que no hace falta buscar repuestos.`
               : 'Para buscar repuestos en un segundo disco, primero escanea la carpeta principal y detecta qué ficheros tienen errores.'}
@@ -286,7 +290,7 @@ export function Step2BackupHunterView({
       />
 
       {/* Step 2 Hero / Secondary Disk Connector */}
-      <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-6 dark:border-[#282B33] dark:bg-[#1A1C20]">
+      <section className="rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-6 dark:border-[#282B33] dark:bg-[#1A1C20]">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
           <div className="max-w-2xl space-y-2">
             <p className="text-xs font-medium text-[#2563EB] dark:text-[#60A5FA]">
@@ -295,7 +299,7 @@ export function Step2BackupHunterView({
             <h1 className="text-2xl font-bold tracking-tight text-[#14171F] sm:text-3xl dark:text-[#F1F3F5]">
               Buscar repuestos sanos en otro dispositivo
             </h1>
-            <p className="text-sm leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
+            <p className="text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
               Conecta otro disco duro, pendrive o carpeta de respaldo. Mientras analizamos sus
               fotos, te avisaremos en tiempo real en cuanto aparezca una copia{' '}
               <strong className="text-[#14171F] dark:text-[#F1F3F5]">sana</strong> capaz de
@@ -355,7 +359,7 @@ export function Step2BackupHunterView({
                 onClick={() =>
                   rescanableBackupLabels.length > 1 ? onRescanAllBackups() : onRescanBackup()
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#14171F] whitespace-nowrap transition-colors hover:border-[#2563EB]/40 hover:text-[#2563EB] disabled:opacity-50 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/40 dark:hover:text-[#60A5FA]"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-4 py-2 text-xs font-semibold text-[#14171F] whitespace-nowrap transition-colors hover:border-[#2563EB]/40 hover:text-[#2563EB] disabled:opacity-50 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/40 dark:hover:text-[#60A5FA]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
                 {isScanning
@@ -374,7 +378,7 @@ export function Step2BackupHunterView({
                   type="button"
                   disabled={isScanning}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#ECEFF4] disabled:opacity-50 dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#CED5DF] disabled:opacity-50 dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                 >
                   <HardDrive className="h-3.5 w-3.5" />
                   Selector alternativo
@@ -386,7 +390,7 @@ export function Step2BackupHunterView({
                   type="button"
                   disabled={isScanning}
                   onClick={onRunSimulationBackup}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#F6F7F9] disabled:opacity-50 dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#D5D9E2] dark:hover:bg-[#23262D]"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3.5 py-2 text-xs font-medium text-[#14171F] whitespace-nowrap hover:bg-[#CED5DF] disabled:opacity-50 dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#D5D9E2] dark:hover:bg-[#23262D]"
                 >
                   <FlaskConical className="h-3.5 w-3.5" />
                   Escanear Disco 2 simulado
@@ -406,7 +410,7 @@ export function Step2BackupHunterView({
                 <div className="flex min-w-0 items-start gap-2.5">
                   <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
                   <div className="min-w-0 space-y-0.5">
-                    <p className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                    <p className="text-[11px] font-medium text-[#47505E] dark:text-[#9BA1AE]">
                       {scannedBackupLabels.length === 1
                         ? 'Ruta completa del segundo dispositivo seleccionado'
                         : `Rutas de dispositivos secundarios analizados (${scannedBackupLabels.length})`}
@@ -420,7 +424,7 @@ export function Step2BackupHunterView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  <span className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                     Principal:{' '}
                     <span className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
                       {primaryDisplayPath ?? `/${primaryLabel}/`}
@@ -432,7 +436,7 @@ export function Step2BackupHunterView({
                       disabled={isScanning}
                       onClick={() => onRescanBackup(latestBackup)}
                       title={`Volver a analizar "${latestBackup}" con la configuración actual`}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/10 disabled:opacity-40 dark:border-[#60A5FA]/40 dark:bg-[#1A1C20] dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/20"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2563EB]/40 bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/10 disabled:opacity-40 dark:border-[#60A5FA]/40 dark:bg-[#1A1C20] dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/20"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Reanalizar
@@ -442,7 +446,7 @@ export function Step2BackupHunterView({
                     type="button"
                     disabled={isScanning}
                     onClick={onClearBackupSearch}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#DC2626] whitespace-nowrap transition-colors hover:bg-[#DC2626]/10 disabled:opacity-40 dark:border-[#F87171]/35 dark:bg-[#1A1C20] dark:text-[#F87171] dark:hover:bg-[#DC2626]/15"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Limpiar búsqueda
@@ -452,7 +456,7 @@ export function Step2BackupHunterView({
 
               {rescanableBackupLabels.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#2563EB]/15 pt-2.5 text-[11px] dark:border-[#3B82F6]/20">
-                  <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">
+                  <span className="font-medium text-[#47505E] dark:text-[#9BA1AE]">
                     Reanalizar un disco conectado:
                   </span>
                   {rescanableBackupLabels.map((lbl) => (
@@ -461,7 +465,7 @@ export function Step2BackupHunterView({
                       type="button"
                       disabled={isScanning}
                       onClick={() => onRescanBackup(lbl)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-[11px] font-medium text-[#14171F] hover:border-[#2563EB]/50 hover:text-[#2563EB] disabled:opacity-40 dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#E2E6EE] dark:hover:border-[#60A5FA]/50 dark:hover:text-[#60A5FA]"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1 font-mono text-[11px] font-medium text-[#14171F] hover:border-[#2563EB]/50 hover:text-[#2563EB] disabled:opacity-40 dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#E2E6EE] dark:hover:border-[#60A5FA]/50 dark:hover:text-[#60A5FA]"
                     >
                       <RefreshCw className="h-3 w-3" />
                       {lbl}
@@ -487,7 +491,7 @@ export function Step2BackupHunterView({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <label
                         htmlFor="step2-drive-letter"
-                        className="text-[11px] font-medium text-[#5A6270] dark:text-[#9BA1AE]"
+                        className="text-[11px] font-medium text-[#47505E] dark:text-[#9BA1AE]"
                       >
                         Unidad ({latestBackup}):
                       </label>
@@ -500,7 +504,7 @@ export function Step2BackupHunterView({
                             applyDriveLetterToRootPath(currentBackupRoot, e.target.value)
                           )
                         }
-                        className="rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2 py-1 font-mono text-xs font-medium text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                        className="rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2 py-1 font-mono text-xs font-medium text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
                       >
                         <option value="">Sin letra</option>
                         {letters.map((letter) => (
@@ -521,12 +525,12 @@ export function Step2BackupHunterView({
                           if (clean !== e.target.value) onChangeBackupRootPath(latestBackup, clean);
                         }}
                         placeholder={`Pega la ruta completa (Windows: Ctrl+Mayús+C -> E:\\Respaldo\\${latestBackup} · Mac: ⌥⌘C)`}
-                        className="min-w-0 flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                        className="min-w-0 flex-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1 font-mono text-xs text-[#14171F] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#2563EB] focus:outline-none dark:border-[#2E323C] dark:bg-[#121316] dark:text-[#F1F3F5]"
                       />
                       <button
                         type="button"
                         onClick={() => void handlePasteBackupRoot()}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#F6F7F9] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#CED5DF] whitespace-nowrap dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                       >
                         <ClipboardPaste className="h-3 w-3" />
                         Pegar ruta
@@ -540,10 +544,28 @@ export function Step2BackupHunterView({
         })()}
 
         {/* Matching options with logical percentage scales */}
-        <div className="mt-5 space-y-4 border-t border-[#E2E5EC] pt-4 text-xs dark:border-[#282B33]">
+        <div className="mt-5 space-y-3 border-t border-[#C1C9D6] pt-4 text-xs dark:border-[#282B33]">
+          {activeSessionName && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.06] px-3.5 py-2 text-[11px] text-[#1D4ED8] dark:border-[#3B82F6]/35 dark:bg-[#2563EB]/12 dark:text-[#93C5FD]">
+              <span>
+                Sesión activa <strong className="font-semibold">«{activeSessionName}»</strong>:
+                mandan sus criterios de búsqueda (cualquier ajuste que hagas aquí se guarda en esta
+                sesión).
+              </span>
+              {onOpenSessions && (
+                <button
+                  type="button"
+                  onClick={onOpenSessions}
+                  className="font-semibold underline underline-offset-2 hover:text-[#1E40AF] dark:hover:text-[#BFDBFE]"
+                >
+                  Gestionar sesiones
+                </button>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {/* 1. Visual similarity minimum % */}
-            <div className="space-y-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+            <div className="space-y-1.5 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
               {(() => {
                 const simPct = Math.round(((64 - config.maxDHashDistance) / 64) * 100);
                 return (
@@ -576,7 +598,7 @@ export function Step2BackupHunterView({
                       }}
                       className="w-full accent-[#2563EB]"
                     />
-                    <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                    <div className="flex justify-between font-mono text-[10px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
                       <span>70 % Amplia</span>
                       <span>84 % Recomendada</span>
                       <span>97 % Estricta</span>
@@ -587,7 +609,7 @@ export function Step2BackupHunterView({
             </div>
 
             {/* 2. Minimum replacement resolution scale (anti-thumbnail) */}
-            <div className="space-y-1.5 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+            <div className="space-y-1.5 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="step2-min-scale"
@@ -613,7 +635,7 @@ export function Step2BackupHunterView({
                 }
                 className="w-full accent-[#2563EB]"
               />
-              <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+              <div className="flex justify-between font-mono text-[10px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
                 <span>0 % Cualquier tamaño</span>
                 <span>25 % Recomendada</span>
                 <span>100 % Igual o mayor</span>
@@ -621,7 +643,7 @@ export function Step2BackupHunterView({
             </div>
 
             {/* 3. Filename fallback + Scanned disks summary */}
-            <div className="flex flex-col justify-between space-y-2 rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
+            <div className="flex flex-col justify-between space-y-2 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-3.5 dark:border-[#282B33] dark:bg-[#121316]">
               <label className="flex cursor-pointer items-start gap-2 text-[#14171F] dark:text-[#F1F3F5]">
                 <input
                   type="checkbox"
@@ -635,7 +657,7 @@ export function Step2BackupHunterView({
               </label>
 
               {scannedBackupLabels.length > 0 && (
-                <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                   Discos revisados:{' '}
                   <strong className="font-mono text-[#14171F] dark:text-[#E2E6EE]">
                     {scannedBackupLabels.join(' · ')}
@@ -649,7 +671,7 @@ export function Step2BackupHunterView({
 
       {/* Batch Folder Queue Panel */}
       {backupQueue.length > 0 && (
-        <section className="space-y-3 rounded-xl border border-[#2563EB]/35 bg-[#FFFFFF] p-5 dark:border-[#3B82F6]/35 dark:bg-[#1A1C20]">
+        <section className="space-y-3 rounded-xl border border-[#2563EB]/35 bg-[#E6EBF1] p-5 dark:border-[#3B82F6]/35 dark:bg-[#1A1C20]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
@@ -659,7 +681,7 @@ export function Step2BackupHunterView({
                   {backupQueue.length === 1 ? 'carpeta' : 'carpetas'})
                 </h2>
               </div>
-              <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+              <p className="text-xs text-[#47505E] dark:text-[#9BA1AE] tabular-nums">
                 {isBatchRunning
                   ? `Analizando secuencialmente una detrás de otra (${completedBatchCount} de ${backupQueue.length} terminadas). Puedes seguir añadiendo carpetas mientras corre.`
                   : queuedReadyCount > 0 || reconnectNeededCount > 0
@@ -682,7 +704,7 @@ export function Step2BackupHunterView({
                     batchFileInputRef.current?.click();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 Añadir otra carpeta
@@ -693,7 +715,7 @@ export function Step2BackupHunterView({
                 disabled={isScanning}
                 onClick={handleOpenSavePreset}
                 title="Guarda este conjunto de carpetas para recuperarlo en futuras búsquedas"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] disabled:opacity-45 whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] disabled:opacity-45 whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
               >
                 <Save className="h-3.5 w-3.5" />
                 Guardar lote
@@ -714,7 +736,7 @@ export function Step2BackupHunterView({
                 <button
                   type="button"
                   onClick={onClearBackupQueue}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E5EC] px-2.5 py-1.5 text-xs font-medium text-[#5A6270] hover:text-[#DC2626] whitespace-nowrap dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#C1C9D6] px-2.5 py-1.5 text-xs font-medium text-[#47505E] hover:text-[#DC2626] whitespace-nowrap dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Vaciar cola
@@ -744,7 +766,7 @@ export function Step2BackupHunterView({
                 value={presetNameInput}
                 onChange={(e) => setPresetNameInput(e.target.value)}
                 placeholder="Ej. Discos respaldo casa"
-                className="min-w-[180px] flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1.5 text-xs text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                className="min-w-[180px] flex-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1.5 text-xs text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
               />
               <button
                 type="submit"
@@ -756,14 +778,14 @@ export function Step2BackupHunterView({
               <button
                 type="button"
                 onClick={() => setShowSavePresetForm(false)}
-                className="rounded-md px-2 py-1.5 text-xs text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                className="rounded-md px-2 py-1.5 text-xs text-[#47505E] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
               >
                 Cancelar
               </button>
             </form>
           )}
 
-          <ol className="divide-y divide-[#E2E5EC] overflow-hidden rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] dark:divide-[#262930] dark:border-[#282B33] dark:bg-[#121316]">
+          <ol className="divide-y divide-[#C1C9D6] overflow-hidden rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] dark:divide-[#262930] dark:border-[#282B33] dark:bg-[#121316]">
             {backupQueue.map((item, idx) => (
               <li
                 key={item.id}
@@ -785,7 +807,7 @@ export function Step2BackupHunterView({
                           ? 'text-[#16A34A] dark:text-[#4ADE80]'
                           : !item.adapter
                             ? 'text-[#D97706] dark:text-[#FBBF24]'
-                            : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                            : 'text-[#47505E] dark:text-[#9BA1AE]'
                     }`}
                   />
                   <div className="min-w-0">
@@ -793,7 +815,7 @@ export function Step2BackupHunterView({
                       {item.label}
                     </span>
                     {item.rootPath && (
-                      <span className="block truncate font-mono text-[10px] text-[#5A6270] dark:text-[#9BA1AE]">
+                      <span className="block truncate font-mono text-[10px] text-[#47505E] dark:text-[#9BA1AE]">
                         {item.rootPath}
                       </span>
                     )}
@@ -820,7 +842,7 @@ export function Step2BackupHunterView({
                     </button>
                   )}
                   {item.status === 'queued' && item.adapter && (
-                    <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">En espera</span>
+                    <span className="font-medium text-[#47505E] dark:text-[#9BA1AE]">En espera</span>
                   )}
                   {item.status === 'scanning' && (
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#2563EB] dark:text-[#60A5FA]">
@@ -848,7 +870,7 @@ export function Step2BackupHunterView({
                     </span>
                   )}
                   {item.status === 'cancelled' && (
-                    <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">Cancelada</span>
+                    <span className="font-medium text-[#47505E] dark:text-[#9BA1AE]">Cancelada</span>
                   )}
 
                   {item.status !== 'scanning' && (
@@ -869,14 +891,14 @@ export function Step2BackupHunterView({
       )}
 
       {/* Saved Batch Presets Panel (persisted in browser IndexedDB + portable JSON) */}
-      <section className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#282B33] dark:bg-[#1A1C20]">
+      <section className="space-y-3 rounded-xl border border-[#B6C5DC] bg-[#EFF3F8] p-4 dark:border-[#394356] dark:bg-[#242A36]">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <Bookmark className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />
             <h2 className="text-xs font-semibold text-[#14171F] dark:text-[#F1F3F5]">
               Lotes de carpetas guardados ({savedBatchPresets.length})
             </h2>
-            <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+            <span className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
               · Reutiliza tus grupos de discos o carpetas de respaldo en futuras búsquedas
             </span>
           </div>
@@ -897,7 +919,7 @@ export function Step2BackupHunterView({
               type="button"
               disabled={isScanning}
               onClick={() => importPresetInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] disabled:opacity-45 whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1 text-[11px] font-medium text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] disabled:opacity-45 whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
             >
               <Upload className="h-3 w-3" />
               Importar lote (.json)
@@ -926,7 +948,7 @@ export function Step2BackupHunterView({
               value={presetNameInput}
               onChange={(e) => setPresetNameInput(e.target.value)}
               placeholder="Ej. Discos respaldo casa"
-              className="min-w-[180px] flex-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2.5 py-1 text-xs text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+              className="min-w-[180px] flex-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2.5 py-1 text-xs text-[#14171F] focus:border-[#2563EB] focus:outline-none dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
             />
             <button
               type="submit"
@@ -938,7 +960,7 @@ export function Step2BackupHunterView({
             <button
               type="button"
               onClick={() => setShowSavePresetForm(false)}
-              className="rounded-md px-2 py-1 text-xs text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE]"
+              className="rounded-md px-2 py-1 text-xs text-[#47505E] hover:text-[#14171F] dark:text-[#9BA1AE]"
             >
               Cancelar
             </button>
@@ -946,13 +968,13 @@ export function Step2BackupHunterView({
         )}
 
         {savedBatchPresets.length === 0 ? (
-          <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+          <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
             Aún no hay lotes guardados. Añade varias carpetas a la cola y pulsa{' '}
             <strong className="text-[#14171F] dark:text-[#E2E6EE]">Guardar lote</strong> para
             recuperarlas en un clic en próximas sesiones.
           </p>
         ) : (
-          <ul className="divide-y divide-[#E2E5EC] overflow-hidden rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] dark:divide-[#262930] dark:border-[#282B33] dark:bg-[#121316]">
+          <ul className="divide-y divide-[#C8D4E6] overflow-hidden rounded-lg border border-[#C8D4E6] bg-[#F4F7FB] dark:divide-[#343D4E] dark:border-[#343D4E] dark:bg-[#1D222D]">
             {savedBatchPresets.map((preset) => {
               const directHandles = preset.folders.filter((f) => Boolean(f.handle)).length;
               const dateLabel = new Date(preset.savedAt).toLocaleDateString('es-ES', {
@@ -970,7 +992,7 @@ export function Step2BackupHunterView({
                       <span className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                         {preset.name}
                       </span>
-                      <span className="font-mono text-[11px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                      <span className="font-mono text-[11px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
                         {preset.folders.length}{' '}
                         {preset.folders.length === 1 ? 'carpeta' : 'carpetas'} · {dateLabel}
                       </span>
@@ -980,7 +1002,7 @@ export function Step2BackupHunterView({
                         </span>
                       )}
                     </div>
-                    <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <p className="truncate font-mono text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                       {preset.folders.map((f) => f.label).join('  ·  ')}
                     </p>
                   </div>
@@ -999,7 +1021,7 @@ export function Step2BackupHunterView({
                       type="button"
                       onClick={() => onExportBatchPreset(preset.id)}
                       title="Exportar lista de carpetas como archivo .json"
-                      className="inline-flex items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#ECEFF4] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#E2E6EE] dark:hover:bg-[#23262D]"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#C1C9D6] bg-[#E6EBF1] px-2 py-1 text-[11px] font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#E2E6EE] dark:hover:bg-[#23262D]"
                     >
                       <Download className="h-3 w-3" />
                       .json
@@ -1032,7 +1054,7 @@ export function Step2BackupHunterView({
                 <p className="font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                   Aviso: has seleccionado la misma carpeta que en el Paso 1
                 </p>
-                <p className="leading-relaxed text-[#5A6270] dark:text-[#D5D9E2]">
+                <p className="leading-relaxed text-[#47505E] dark:text-[#D5D9E2]">
                   La carpeta{' '}
                   <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
                     {sameFolderWarning.label}
@@ -1048,7 +1070,7 @@ export function Step2BackupHunterView({
               type="button"
               onClick={onDismissSameFolderWarning}
               aria-label="Cerrar aviso"
-              className="rounded p-1 text-[#5A6270] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
+              className="rounded p-1 text-[#47505E] hover:bg-[#E2E5EC] dark:text-[#9BA1AE] dark:hover:bg-[#262930]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1075,7 +1097,7 @@ export function Step2BackupHunterView({
               <button
                 type="button"
                 onClick={onForceScanSameFolder}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#47505E] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
               >
                 Es otro disco distinto, analizar igualmente
               </button>
@@ -1093,7 +1115,7 @@ export function Step2BackupHunterView({
 
       {/* Live Progress */}
       {isScanning && (
-        <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20]">
+        <section className="rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-5 dark:border-[#282B33] dark:bg-[#1A1C20]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               {isBatchRunning && backupQueue.length > 0 && (
@@ -1106,7 +1128,7 @@ export function Step2BackupHunterView({
               <p className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 {progress.message || 'Preparando siguiente carpeta del lote…'}
               </p>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#47505E] dark:text-[#9BA1AE] tabular-nums">
                 <span>
                   {progress.current} / {progress.total} ({progressPct}%)
                 </span>
@@ -1116,14 +1138,31 @@ export function Step2BackupHunterView({
                 <span className="font-semibold text-[#2563EB] dark:text-[#60A5FA]">
                   {progress.matchesFoundLive} repuestos encontrados en este disco
                 </span>
+                {progress.filesPerSec != null && progress.filesPerSec >= 0.2 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {progress.filesPerSec >= 10
+                        ? `${Math.round(progress.filesPerSec)} fotos/s`
+                        : `${progress.filesPerSec.toFixed(1).replace('.', ',')} fotos/s`}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <ScanCountdown phase={progress.phase} etaFinishAtMs={progress.etaFinishAtMs} />
+              <ScanCountdown
+                phase={progress.phase}
+                etaFinishAtMs={progress.etaFinishAtMs}
+                etaConfidence={progress.etaConfidence}
+                current={progress.current}
+                total={progress.total}
+                scopeLabel={isBatchRunning && backupQueue.length > 1 ? 'Carpeta actual' : undefined}
+              />
               <button
                 type="button"
                 onClick={onCancelScan}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:text-[#F1F3F5]"
               >
                 <X className="h-3.5 w-3.5" />
                 Cancelar
@@ -1142,8 +1181,8 @@ export function Step2BackupHunterView({
       {/* Two-Column Live Status: Found Replacements Alerts vs Still Uncovered Problems */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Live Alerts of Found Healthy Replacements */}
-        <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E5EC] pb-3 dark:border-[#282B33]">
+        <div className="space-y-3 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C1C9D6] pb-3 dark:border-[#282B33]">
             <div className="flex items-center gap-2">
               <BellRing className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />
               <h2 className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
@@ -1172,20 +1211,20 @@ export function Step2BackupHunterView({
           </div>
 
           {activeMatches.length === 0 ? (
-            <p className="py-8 text-center text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+            <p className="py-8 text-center text-xs text-[#47505E] dark:text-[#9BA1AE]">
               {isScanning
                 ? 'Analizando carpeta de repuesto… Los repuestos sanos irán apareciendo aquí conforme se encuentren.'
                 : 'Cuando selecciones un segundo disco y aparezca una foto sana que coincida con alguna foto dañada del Paso 1, te avisaremos aquí al instante.'}
             </p>
           ) : (
-            <ul className="divide-y divide-[#E2E5EC] dark:divide-[#262930]">
+            <ul className="divide-y divide-[#C1C9D6] dark:divide-[#262930]">
               {activeMatches.map((m) => (
                 <li
                   key={m.id}
                   className="flex flex-wrap items-center justify-between gap-3 py-3"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="h-11 w-14 shrink-0 overflow-hidden rounded border border-[#E2E5EC] bg-[#181A1F] dark:border-[#2E323C]">
+                    <div className="h-11 w-14 shrink-0 overflow-hidden rounded border border-[#C1C9D6] bg-[#181A1F] dark:border-[#2E323C]">
                       {m.replacementPhoto.thumbnailUrl ? (
                         <img
                           src={m.replacementPhoto.thumbnailUrl}
@@ -1200,10 +1239,10 @@ export function Step2BackupHunterView({
                         Posible repuesto para{' '}
                         <span className="font-mono">{m.problemPhoto.name}</span>
                       </p>
-                      <p className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                      <p className="truncate font-mono text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                         [{m.backupSourceLabel}] {m.replacementPhoto.relativePath}
                       </p>
-                      <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                      <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE] tabular-nums">
                         <span className="font-semibold text-[#16A34A] dark:text-[#4ADE80]">
                           Sana
                         </span>
@@ -1229,7 +1268,7 @@ export function Step2BackupHunterView({
                         : undefined
                     }
                     onClick={() => onInspectReplacement(m.id)}
-                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] whitespace-nowrap shrink-0 dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
+                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#47505E] whitespace-nowrap shrink-0 dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
                   >
                     Comparar
                   </button>
@@ -1240,8 +1279,8 @@ export function Step2BackupHunterView({
         </div>
 
         {/* Right: Remaining Uncovered Problem Photos */}
-        <div className="space-y-3 rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-5">
-          <div className="flex items-center justify-between gap-2 border-b border-[#E2E5EC] pb-3 dark:border-[#282B33]">
+        <div className="space-y-3 rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-5 dark:border-[#282B33] dark:bg-[#1A1C20] lg:col-span-5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#C1C9D6] pb-3 dark:border-[#282B33]">
             <h2 className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
               Errores aún sin repuesto ({uncoveredProblems.length} / {problemPhotos.length})
             </h2>
@@ -1255,13 +1294,13 @@ export function Step2BackupHunterView({
               </p>
             </div>
           ) : (
-            <ul className="max-h-[420px] divide-y divide-[#E2E5EC] overflow-y-auto dark:divide-[#262930]">
+            <ul className="max-h-[420px] divide-y divide-[#C1C9D6] overflow-y-auto dark:divide-[#262930]">
               {uncoveredProblems.map((p) => (
                 <li key={p.id} className="py-2.5 text-xs">
                   <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
                     {p.relativePath}
                   </p>
-                  <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                  <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                     <span
                       className={
                         p.health === 'dañada'

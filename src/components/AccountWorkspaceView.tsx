@@ -32,8 +32,10 @@ import {
   AuditHistoryEventType,
   CloudSavedAnalysisData,
   CreateRecoverySessionInput,
+  DEFAULT_SESSION_MATCH_SETTINGS,
   RecoverySessionData,
   RecoverySessionDisk,
+  RecoverySessionMatchSettings,
   RecoverySessionPrimaryDisk,
   UpdateRecoverySessionPatch,
   UserProfileData,
@@ -52,6 +54,7 @@ interface AccountWorkspaceViewProps {
   currentPrimaryRootPath: string;
   currentPrimaryKind: 'native' | 'browser_input' | 'none';
   currentRecoveryDisks: RecoverySessionDisk[];
+  currentMatchSettings: RecoverySessionMatchSettings;
   onOpenAuthModal: () => void;
   onCreateSession: (input: CreateRecoverySessionInput) => Promise<void>;
   onUpdateSession: (sessionId: string, patch: UpdateRecoverySessionPatch) => Promise<void>;
@@ -130,6 +133,7 @@ export function AccountWorkspaceView({
   currentPrimaryRootPath,
   currentPrimaryKind,
   currentRecoveryDisks,
+  currentMatchSettings,
   onOpenAuthModal,
   onCreateSession,
   onUpdateSession,
@@ -161,6 +165,9 @@ export function AccountWorkspaceView({
     kind: 'none',
   });
   const [recoveryDisks, setRecoveryDisks] = useState<RecoverySessionDisk[]>([]);
+  const [sessionMatchSettings, setSessionMatchSettings] = useState<RecoverySessionMatchSettings>({
+    ...DEFAULT_SESSION_MATCH_SETTINGS,
+  });
   const [manualRecoveryLabel, setManualRecoveryLabel] = useState('');
   const [manualRecoveryPath, setManualRecoveryPath] = useState('');
   const [savingSession, setSavingSession] = useState(false);
@@ -190,11 +197,13 @@ export function AccountWorkspaceView({
         kind: currentPrimaryLabel ? currentPrimaryKind : 'none',
       });
       setRecoveryDisks(currentRecoveryDisks);
+      setSessionMatchSettings({ ...currentMatchSettings });
     } else {
       setSessionName('');
       setSessionNotes('');
       setPrimaryDisk({ label: '', rootPath: '', kind: 'none' });
       setRecoveryDisks([]);
+      setSessionMatchSettings({ ...currentMatchSettings });
     }
     setManualRecoveryLabel('');
     setManualRecoveryPath('');
@@ -207,6 +216,7 @@ export function AccountWorkspaceView({
     setSessionNotes(sess.notes);
     setPrimaryDisk({ ...sess.primaryDisk });
     setRecoveryDisks(sess.recoveryDisks.map((d) => ({ ...d })));
+    setSessionMatchSettings({ ...sess.matchSettings });
     setManualRecoveryLabel('');
     setManualRecoveryPath('');
     setComposerOpen(true);
@@ -337,6 +347,7 @@ export function AccountWorkspaceView({
           notes: sessionNotes.trim(),
           primaryDisk: cleanPrimary,
           recoveryDisks,
+          matchSettings: sessionMatchSettings,
         });
       } else {
         await onCreateSession({
@@ -344,6 +355,7 @@ export function AccountWorkspaceView({
           notes: sessionNotes.trim(),
           primaryDisk: cleanPrimary,
           recoveryDisks,
+          matchSettings: sessionMatchSettings,
         });
       }
       setComposerOpen(false);
@@ -381,7 +393,7 @@ export function AccountWorkspaceView({
 
   if (!authReady) {
     return (
-      <div className="mx-auto max-w-[1100px] px-4 py-12 text-center text-sm text-[#5A6270] dark:text-[#9BA1AE]">
+      <div className="mx-auto max-w-[1100px] px-4 py-12 text-center text-sm text-[#47505E] dark:text-[#9BA1AE]">
         Comprobando tu sesión…
       </div>
     );
@@ -391,7 +403,7 @@ export function AccountWorkspaceView({
   if (!user) {
     return (
       <div className="mx-auto max-w-[960px] px-4 py-10 sm:px-6">
-        <div className="rounded-2xl border border-[#E2E5EC] bg-[#FFFFFF] p-8 shadow-xs dark:border-[#262930] dark:bg-[#1A1C20]">
+        <div className="rounded-2xl border border-[#C1C9D6] bg-[#E6EBF1] p-8 shadow-xs dark:border-[#262930] dark:bg-[#1A1C20]">
           <div className="max-w-xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
               Espacio personal por cuenta
@@ -399,7 +411,7 @@ export function AccountWorkspaceView({
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#14171F] dark:text-[#F1F3F5]">
               Organiza tus discos en sesiones de recuperación
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-[#5A6270] dark:text-[#9BA1AE]">
+            <p className="mt-3 text-sm leading-relaxed text-[#47505E] dark:text-[#9BA1AE]">
               Inicia sesión con tu correo electrónico o con Google para guardar tus sesiones de
               recuperación (qué disco duro analizar y cuáles son tus discos de respaldo), renombrarlas
               o borrarlas, y conservar tu histórico personal de auditorías y sustituciones.
@@ -407,31 +419,31 @@ export function AccountWorkspaceView({
           </div>
 
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-[#E2E5EC] bg-[#F6F7F9] p-4 dark:border-[#262930] dark:bg-[#14161A]">
+            <div className="rounded-xl border border-[#C1C9D6] bg-[#D7DCE4] p-4 dark:border-[#262930] dark:bg-[#14161A]">
               <HardDrive className="h-5 w-5 text-[#2563EB] dark:text-[#60A5FA]" />
               <h2 className="mt-2.5 text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 Sesiones de recuperación
               </h2>
-              <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 Memoriza el disco duro a auditar y todos tus discos de recuperación con nombre
                 propio.
               </p>
             </div>
-            <div className="rounded-xl border border-[#E2E5EC] bg-[#F6F7F9] p-4 dark:border-[#262930] dark:bg-[#14161A]">
+            <div className="rounded-xl border border-[#C1C9D6] bg-[#D7DCE4] p-4 dark:border-[#262930] dark:bg-[#14161A]">
               <History className="h-5 w-5 text-[#2563EB] dark:text-[#60A5FA]" />
               <h2 className="mt-2.5 text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 Histórico personalizado
               </h2>
-              <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 Registro automático de cada carpeta auditada, búsqueda en batch y foto sustituida.
               </p>
             </div>
-            <div className="rounded-xl border border-[#E2E5EC] bg-[#F6F7F9] p-4 dark:border-[#262930] dark:bg-[#14161A]">
+            <div className="rounded-xl border border-[#C1C9D6] bg-[#D7DCE4] p-4 dark:border-[#262930] dark:bg-[#14161A]">
               <ShieldCheck className="h-5 w-5 text-[#16A34A] dark:text-[#4ADE80]" />
               <h2 className="mt-2.5 text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 Privacidad intacta
               </h2>
-              <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 Tus fotografías nunca salen de tu ordenador; solo guardamos metadatos, huellas y
                 configuraciones.
               </p>
@@ -481,7 +493,7 @@ export function AccountWorkspaceView({
       />
 
       {/* Account Header Summary */}
-      <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#262930] dark:bg-[#1A1C20]">
+      <section className="rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] p-5 dark:border-[#262930] dark:bg-[#1A1C20]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#2563EB] font-display text-base font-bold text-white">
@@ -491,7 +503,7 @@ export function AccountWorkspaceView({
               <h1 className="font-display text-xl font-bold text-[#14171F] dark:text-[#F1F3F5]">
                 {user.displayName || user.email?.split('@')[0] || 'Mi cuenta'}
               </h1>
-              <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 {user.email} · {recoverySessions.length}{' '}
                 {recoverySessions.length === 1 ? 'sesión' : 'sesiones'} ·{' '}
                 {profile?.totalAudits ?? 0} auditorías · {profile?.totalReplacements ?? 0}{' '}
@@ -505,7 +517,7 @@ export function AccountWorkspaceView({
               type="button"
               disabled={isLoadingWorkspace}
               onClick={() => void onRefreshWorkspace()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] disabled:opacity-50 dark:border-[#282B33] dark:bg-[#16181C] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-2 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] disabled:opacity-50 dark:border-[#282B33] dark:bg-[#16181C] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoadingWorkspace ? 'animate-spin' : ''}`} />
               Actualizar
@@ -565,7 +577,7 @@ export function AccountWorkspaceView({
       </section>
 
       {/* Section Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E5EC] pb-2 dark:border-[#262930]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C1C9D6] pb-2 dark:border-[#262930]">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -573,7 +585,7 @@ export function AccountWorkspaceView({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               section === 'sesiones'
                 ? 'bg-[#2563EB] text-white'
-                : 'text-[#5A6270] hover:bg-[#FFFFFF] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
+                : 'text-[#47505E] hover:bg-[#F5F8FC] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
             }`}
           >
             <HardDrive className="h-3.5 w-3.5" />
@@ -585,7 +597,7 @@ export function AccountWorkspaceView({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               section === 'historico'
                 ? 'bg-[#2563EB] text-white'
-                : 'text-[#5A6270] hover:bg-[#FFFFFF] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
+                : 'text-[#47505E] hover:bg-[#F5F8FC] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
             }`}
           >
             <History className="h-3.5 w-3.5" />
@@ -597,7 +609,7 @@ export function AccountWorkspaceView({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               section === 'analisis'
                 ? 'bg-[#2563EB] text-white'
-                : 'text-[#5A6270] hover:bg-[#FFFFFF] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
+                : 'text-[#47505E] hover:bg-[#F5F8FC] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:bg-[#1A1C20] dark:hover:text-[#F1F3F5]'
             }`}
           >
             <Cloud className="h-3.5 w-3.5" />
@@ -648,9 +660,9 @@ export function AccountWorkspaceView({
           {composerOpen && (
             <form
               onSubmit={(e) => void handleSaveSessionForm(e)}
-              className="rounded-xl border border-[#2563EB]/40 bg-[#FFFFFF] p-5 shadow-sm dark:border-[#3B82F6]/40 dark:bg-[#1A1C20]"
+              className="rounded-xl border border-[#2563EB]/40 bg-[#E6EBF1] p-5 shadow-sm dark:border-[#3B82F6]/40 dark:bg-[#1A1C20]"
             >
-              <div className="flex items-center justify-between gap-3 border-b border-[#E2E5EC] pb-3 dark:border-[#262930]">
+              <div className="flex items-center justify-between gap-3 border-b border-[#C1C9D6] pb-3 dark:border-[#262930]">
                 <h2 className="font-display text-base font-bold text-[#14171F] dark:text-[#F1F3F5]">
                   {editingSessionId
                     ? 'Editar sesión de recuperación'
@@ -662,7 +674,7 @@ export function AccountWorkspaceView({
                     setComposerOpen(false);
                     setEditingSessionId(null);
                   }}
-                  className="rounded-md p-1 text-[#5A6270] hover:bg-[#F1F3F7] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
+                  className="rounded-md p-1 text-[#47505E] hover:bg-[#CED5DF] dark:text-[#9BA1AE] dark:hover:bg-[#23262D]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -680,7 +692,7 @@ export function AccountWorkspaceView({
                     value={sessionName}
                     onChange={(e) => setSessionName(e.target.value)}
                     placeholder="Ej: Disco WD 4TB Familia 2018-2025"
-                    className="w-full rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="w-full rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                 </div>
                 <div>
@@ -693,19 +705,19 @@ export function AccountWorkspaceView({
                     value={sessionNotes}
                     onChange={(e) => setSessionNotes(e.target.value)}
                     placeholder="Ej: Disco gris en cajón despacho · copias en NAS y Toshiba"
-                    className="w-full rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="w-full rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                 </div>
               </div>
 
               {/* Primary disk selector */}
-              <div className="mt-4 rounded-xl border border-[#E2E5EC] bg-[#F6F7F9] p-4 dark:border-[#262930] dark:bg-[#14161A]">
+              <div className="mt-4 rounded-xl border border-[#C1C9D6] bg-[#D7DCE4] p-4 dark:border-[#262930] dark:bg-[#14161A]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
                       Disco duro principal a analizar (Paso 1)
                     </h3>
-                    <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                       Elige la carpeta o escribe el nombre/ruta del disco que contiene las fotos a
                       revisar.
                     </p>
@@ -713,7 +725,7 @@ export function AccountWorkspaceView({
                   <button
                     type="button"
                     onClick={() => void handlePickPrimaryForSession()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#F1F3F7] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                   >
                     <FolderPlus className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     Elegir carpeta del disco
@@ -737,7 +749,7 @@ export function AccountWorkspaceView({
                       }))
                     }
                     placeholder="Nombre del disco/carpeta (ej: Fotos_WD_4TB)"
-                    className="rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                   <input
                     type="text"
@@ -747,19 +759,19 @@ export function AccountWorkspaceView({
                       setPrimaryDisk((prev) => ({ ...prev, rootPath: e.target.value }))
                     }
                     placeholder="Ruta base opcional (ej: D:\Fotos o /Volumes/WD4TB)"
-                    className="rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 font-mono text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                 </div>
               </div>
 
               {/* Recovery disks selector */}
-              <div className="mt-4 rounded-xl border border-[#E2E5EC] bg-[#F6F7F9] p-4 dark:border-[#262930] dark:bg-[#14161A]">
+              <div className="mt-4 rounded-xl border border-[#C1C9D6] bg-[#D7DCE4] p-4 dark:border-[#262930] dark:bg-[#14161A]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#16A34A] dark:text-[#4ADE80]">
                       Discos y carpetas de recuperación (Paso 2) — {recoveryDisks.length}
                     </h3>
-                    <p className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                    <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
                       Añade todos los discos duros o copias de seguridad donde PhotoAudit buscará
                       repuestos sanos en batch.
                     </p>
@@ -767,7 +779,7 @@ export function AccountWorkspaceView({
                   <button
                     type="button"
                     onClick={() => void handlePickRecoveryForSession()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#F1F3F7] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
                   >
                     <FolderPlus className="h-3.5 w-3.5 text-[#16A34A] dark:text-[#4ADE80]" />
                     Añadir carpeta desde disco
@@ -782,7 +794,7 @@ export function AccountWorkspaceView({
                     value={manualRecoveryLabel}
                     onChange={(e) => setManualRecoveryLabel(e.target.value)}
                     placeholder="O escribir nombre de disco (ej: Backup_Toshiba_2TB)"
-                    className="min-w-[200px] flex-1 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="min-w-[200px] flex-1 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                   <input
                     type="text"
@@ -790,13 +802,13 @@ export function AccountWorkspaceView({
                     value={manualRecoveryPath}
                     onChange={(e) => setManualRecoveryPath(e.target.value)}
                     placeholder="Ruta opcional (ej: E:\Backups)"
-                    className="min-w-[180px] flex-1 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    className="min-w-[180px] flex-1 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 font-mono text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
                   />
                   <button
                     type="button"
                     onClick={handleAddManualRecoveryDisk}
                     disabled={!manualRecoveryLabel.trim()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#D4D8E2] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#14171F] hover:bg-[#F1F3F7] disabled:opacity-40 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-2 text-xs font-semibold text-[#14171F] hover:bg-[#CED5DF] disabled:opacity-40 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Añadir
@@ -804,7 +816,7 @@ export function AccountWorkspaceView({
                 </div>
 
                 {recoveryDisks.length > 0 && (
-                  <ul className="mt-3 divide-y divide-[#E2E5EC] rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] dark:divide-[#262930] dark:border-[#262930] dark:bg-[#1A1C20]">
+                  <ul className="mt-3 divide-y divide-[#C1C9D6] rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] dark:divide-[#262930] dark:border-[#262930] dark:bg-[#1A1C20]">
                     {recoveryDisks.map((disk, idx) => (
                       <li
                         key={`${disk.label}-${idx}`}
@@ -831,7 +843,7 @@ export function AccountWorkspaceView({
                               )
                             }
                             placeholder="Ruta base opcional (ej: E:\Copia)"
-                            className="mt-1 block w-full rounded border border-transparent bg-transparent py-0.5 font-mono text-[11px] text-[#5A6270] outline-none hover:border-[#E2E5EC] focus:border-[#2563EB] focus:bg-[#F6F7F9] dark:text-[#9BA1AE] dark:hover:border-[#282B33] dark:focus:bg-[#121316]"
+                            className="mt-1 block w-full rounded border border-transparent bg-transparent py-0.5 font-mono text-[11px] text-[#47505E] outline-none hover:border-[#C1C9D6] focus:border-[#2563EB] focus:bg-[#D7DCE4] dark:text-[#9BA1AE] dark:hover:border-[#282B33] dark:focus:bg-[#121316]"
                           />
                         </div>
                         <button
@@ -850,6 +862,145 @@ export function AccountWorkspaceView({
                 )}
               </div>
 
+              {/* Per-session matching rules (govern Step 2 when session is active) */}
+              <div className="mt-4 rounded-xl border border-[#2563EB]/30 bg-[#D7DCE4] p-4 dark:border-[#3B82F6]/30 dark:bg-[#14161A]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+                      Criterios de búsqueda propios de esta sesión
+                    </h3>
+                    <p className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
+                      Al activar esta sesión, estas propiedades mandarán automáticamente en el Paso 2.
+                    </p>
+                  </div>
+                  {(sessionMatchSettings.maxDHashDistance !==
+                    DEFAULT_SESSION_MATCH_SETTINGS.maxDHashDistance ||
+                    sessionMatchSettings.minReplacementScalePercent !==
+                      DEFAULT_SESSION_MATCH_SETTINGS.minReplacementScalePercent ||
+                    sessionMatchSettings.matchByFilename !==
+                      DEFAULT_SESSION_MATCH_SETTINGS.matchByFilename) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSessionMatchSettings({ ...DEFAULT_SESSION_MATCH_SETTINGS })
+                      }
+                      className="rounded-md border border-[#B2BCCA] bg-[#E6EBF1] px-2.5 py-1 text-[11px] font-medium text-[#47505E] hover:text-[#14171F] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                    >
+                      Restablecer recomendados
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+                  {/* 1. Visual similarity minimum % */}
+                  <div className="space-y-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] p-3 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                    {(() => {
+                      const simPct = Math.round(
+                        ((64 - sessionMatchSettings.maxDHashDistance) / 64) * 100
+                      );
+                      return (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="session-dhash"
+                              className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
+                            >
+                              Similitud visual mínima
+                            </label>
+                            <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                              ≥ {simPct} % (≤ {sessionMatchSettings.maxDHashDistance} bits)
+                            </span>
+                          </div>
+                          <input
+                            id="session-dhash"
+                            type="range"
+                            min={70}
+                            max={97}
+                            step={1}
+                            value={Math.min(97, Math.max(70, simPct))}
+                            onChange={(e) => {
+                              const pct = Number(e.target.value);
+                              const dist = Math.max(
+                                2,
+                                Math.min(19, Math.round((64 * (100 - pct)) / 100))
+                              );
+                              setSessionMatchSettings((prev) => ({
+                                ...prev,
+                                maxDHashDistance: dist,
+                                maxTopDHashDistance: Math.max(2, dist - 1),
+                              }));
+                            }}
+                            className="w-full accent-[#2563EB]"
+                          />
+                          <div className="flex justify-between font-mono text-[10px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
+                            <span>70 % Amplia</span>
+                            <span>84 % Recomendada</span>
+                            <span>97 % Estricta</span>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {/* 2. Minimum replacement resolution scale */}
+                  <div className="space-y-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] p-3 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="session-min-scale"
+                        className="font-semibold text-[#14171F] dark:text-[#F1F3F5]"
+                      >
+                        Tamaño mínimo del repuesto
+                      </label>
+                      <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                        {sessionMatchSettings.minReplacementScalePercent === 0
+                          ? 'Cualquier tamaño'
+                          : `≥ ${sessionMatchSettings.minReplacementScalePercent} %`}
+                      </span>
+                    </div>
+                    <input
+                      id="session-min-scale"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={sessionMatchSettings.minReplacementScalePercent}
+                      onChange={(e) =>
+                        setSessionMatchSettings((prev) => ({
+                          ...prev,
+                          minReplacementScalePercent: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[#2563EB]"
+                    />
+                    <div className="flex justify-between font-mono text-[10px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
+                      <span>0 % Cualquiera</span>
+                      <span>25 % Recomendada</span>
+                      <span>100 % Igual o mayor</span>
+                    </div>
+                  </div>
+
+                  {/* 3. Match by filename & same extension */}
+                  <div className="flex items-center rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] p-3 dark:border-[#282B33] dark:bg-[#1A1C20]">
+                    <label className="flex cursor-pointer items-start gap-2 text-[#14171F] dark:text-[#F1F3F5]">
+                      <input
+                        type="checkbox"
+                        checked={sessionMatchSettings.matchByFilename}
+                        onChange={(e) =>
+                          setSessionMatchSettings((prev) => ({
+                            ...prev,
+                            matchByFilename: e.target.checked,
+                          }))
+                        }
+                        className="mt-0.5 accent-[#2563EB]"
+                      />
+                      <span className="font-medium leading-snug">
+                        Coincidir también por nombre de fichero y misma extensión (útil si el archivo roto no abre)
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
               <div className="mt-4 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -857,7 +1008,7 @@ export function AccountWorkspaceView({
                     setComposerOpen(false);
                     setEditingSessionId(null);
                   }}
-                  className="rounded-lg border border-[#E2E5EC] px-4 py-2 text-xs font-medium text-[#5A6270] hover:text-[#14171F] dark:border-[#282B33] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
+                  className="rounded-lg border border-[#C1C9D6] px-4 py-2 text-xs font-medium text-[#47505E] hover:text-[#14171F] dark:border-[#282B33] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]"
                 >
                   Cancelar
                 </button>
@@ -879,12 +1030,12 @@ export function AccountWorkspaceView({
 
           {/* Sessions Grid */}
           {recoverySessions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#D4D8E2] bg-[#FFFFFF] p-10 text-center dark:border-[#2E323C] dark:bg-[#1A1C20]">
+            <div className="rounded-xl border border-dashed border-[#B2BCCA] bg-[#E6EBF1] p-10 text-center dark:border-[#2E323C] dark:bg-[#1A1C20]">
               <HardDrive className="mx-auto h-9 w-9 text-[#8A92A0]" />
               <h3 className="mt-3 font-display text-base font-bold text-[#14171F] dark:text-[#F1F3F5]">
                 Aún no tienes sesiones de recuperación
               </h3>
-              <p className="mx-auto mt-1 max-w-md text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="mx-auto mt-1 max-w-md text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 Crea tu primera sesión para memorizar qué disco duro tienes que auditar y en qué
                 discos de recuperación buscarás tus fotos sanas.
               </p>
@@ -908,10 +1059,10 @@ export function AccountWorkspaceView({
                 return (
                   <article
                     key={sess.id}
-                    className={`rounded-xl border bg-[#FFFFFF] p-5 transition-colors dark:bg-[#1A1C20] ${
+                    className={`rounded-xl border p-5 transition-colors ${
                       isActive
-                        ? 'border-[#2563EB] ring-1 ring-[#2563EB]/25 dark:border-[#3B82F6]'
-                        : 'border-[#E2E5EC] dark:border-[#262930]'
+                        ? 'border-[#2563EB] bg-[#E4ECF7] ring-1 ring-[#2563EB]/25 dark:border-[#60A5FA] dark:bg-[#273144] dark:ring-[#60A5FA]/25'
+                        : 'border-[#B6C5DC] bg-[#EFF3F8] dark:border-[#394356] dark:bg-[#242A36]'
                     }`}
                   >
                     {/* Header + inline rename */}
@@ -933,7 +1084,7 @@ export function AccountWorkspaceView({
                                   setRenamingId(null);
                                 }
                               }}
-                              className="w-full rounded-md border border-[#2563EB] bg-[#FFFFFF] px-2.5 py-1 text-sm font-semibold text-[#14171F] outline-none dark:bg-[#121316] dark:text-[#F1F3F5]"
+                              className="w-full rounded-md border border-[#2563EB] bg-[#E6EBF1] px-2.5 py-1 text-sm font-semibold text-[#14171F] outline-none dark:bg-[#121316] dark:text-[#F1F3F5]"
                             />
                             <button
                               type="button"
@@ -947,7 +1098,7 @@ export function AccountWorkspaceView({
                               type="button"
                               onClick={() => setRenamingId(null)}
                               aria-label="Cancelar renombrado"
-                              className="rounded-md border border-[#E2E5EC] p-1.5 text-[#5A6270] dark:border-[#282B33]"
+                              className="rounded-md border border-[#C1C9D6] p-1.5 text-[#47505E] dark:border-[#282B33]"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -965,7 +1116,7 @@ export function AccountWorkspaceView({
                           </div>
                         )}
                         {sess.notes && !isRenaming && (
-                          <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+                          <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                             {sess.notes}
                           </p>
                         )}
@@ -986,7 +1137,7 @@ export function AccountWorkspaceView({
                               setRenameDraft(sess.name);
                               setConfirmDeleteId(null);
                             }}
-                            className="rounded-lg p-1.5 text-[#5A6270] hover:bg-[#F1F3F7] hover:text-[#14171F] disabled:opacity-40 dark:text-[#9BA1AE] dark:hover:bg-[#23262D] dark:hover:text-[#F1F3F5]"
+                            className="rounded-lg p-1.5 text-[#47505E] hover:bg-[#CED5DF] hover:text-[#14171F] disabled:opacity-40 dark:text-[#9BA1AE] dark:hover:bg-[#23262D] dark:hover:text-[#F1F3F5]"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -1005,7 +1156,7 @@ export function AccountWorkspaceView({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-md border border-[#E2E5EC] px-2 py-1 text-[11px] text-[#5A6270] dark:border-[#282B33] dark:text-[#9BA1AE]"
+                                className="rounded-md border border-[#C1C9D6] px-2 py-1 text-[11px] text-[#47505E] dark:border-[#282B33] dark:text-[#9BA1AE]"
                               >
                                 No
                               </button>
@@ -1016,7 +1167,7 @@ export function AccountWorkspaceView({
                               disabled={!isVerified}
                               title="Borrar sesión"
                               onClick={() => setConfirmDeleteId(sess.id)}
-                              className="rounded-lg p-1.5 text-[#5A6270] hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:opacity-40 dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
+                              className="rounded-lg p-1.5 text-[#47505E] hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:opacity-40 dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1027,7 +1178,7 @@ export function AccountWorkspaceView({
 
                     {/* Memorized disks */}
                     <div className="mt-4 space-y-2.5">
-                      <div className="rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3 py-2.5 dark:border-[#262930] dark:bg-[#14161A]">
+                      <div className="rounded-lg border border-[#C8D4E6] bg-[#F4F7FB] px-3 py-2.5 dark:border-[#343D4E] dark:bg-[#1D222D]">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
                           Disco a analizar (Paso 1)
                         </p>
@@ -1037,19 +1188,19 @@ export function AccountWorkspaceView({
                               {sess.primaryDisk.label}
                             </span>
                             {sess.primaryDisk.rootPath && (
-                              <span className="truncate font-mono text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                              <span className="truncate font-mono text-[11px] text-[#47505E] dark:text-[#B4BCCB]">
                                 {sess.primaryDisk.rootPath}
                               </span>
                             )}
                           </div>
                         ) : (
-                          <p className="mt-1 text-xs italic text-[#8A92A0]">
+                          <p className="mt-1 text-xs italic text-[#7B8494] dark:text-[#9BA6B9]">
                             Sin disco principal asignado todavía
                           </p>
                         )}
                       </div>
 
-                      <div className="rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] px-3 py-2.5 dark:border-[#262930] dark:bg-[#14161A]">
+                      <div className="rounded-lg border border-[#C8D4E6] bg-[#F4F7FB] px-3 py-2.5 dark:border-[#343D4E] dark:bg-[#1D222D]">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-[#16A34A] dark:text-[#4ADE80]">
                           Discos de recuperación ({sess.recoveryDisks.length})
                         </p>
@@ -1059,7 +1210,7 @@ export function AccountWorkspaceView({
                               <span
                                 key={`${disk.label}-${idx}`}
                                 title={disk.rootPath || disk.label}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E5EC] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#14171F] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#E5E7EB]"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#B6C5DC] bg-[#E7EDF6] px-2 py-1 text-[11px] font-medium text-[#14171F] dark:border-[#424D63] dark:bg-[#2B3343] dark:text-[#EEF2F8]"
                               >
                                 <HardDrive className="h-3 w-3 text-[#16A34A] dark:text-[#4ADE80]" />
                                 {disk.label}
@@ -1067,16 +1218,51 @@ export function AccountWorkspaceView({
                             ))}
                           </div>
                         ) : (
-                          <p className="mt-1 text-xs italic text-[#8A92A0]">
+                          <p className="mt-1 text-xs italic text-[#7B8494] dark:text-[#9BA6B9]">
                             Sin discos de recuperación añadidos
                           </p>
                         )}
                       </div>
+                      <div className="rounded-lg border border-[#C8D4E6] bg-[#F4F7FB] px-3 py-2 dark:border-[#343D4E] dark:bg-[#1D222D]">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#4A5568] dark:text-[#A9B4C7]">
+                          Criterios de búsqueda (mandan al activar)
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#14171F] tabular-nums dark:text-[#E5E7EB]">
+                          <span>
+                            Similitud:{' '}
+                            <strong className="text-[#2563EB] dark:text-[#60A5FA]">
+                              ≥ {Math.round(((64 - sess.matchSettings.maxDHashDistance) / 64) * 100)} %
+                            </strong>
+                          </span>
+                          <span aria-hidden="true" className="text-[#8A92A0]">·</span>
+                          <span>
+                            Tamaño:{' '}
+                            <strong className="text-[#2563EB] dark:text-[#60A5FA]">
+                              {sess.matchSettings.minReplacementScalePercent === 0
+                                ? 'Cualquiera'
+                                : `≥ ${sess.matchSettings.minReplacementScalePercent} %`}
+                            </strong>
+                          </span>
+                          <span aria-hidden="true" className="text-[#8A92A0]">·</span>
+                          <span>
+                            Nombre y ext.:{' '}
+                            <strong
+                              className={
+                                sess.matchSettings.matchByFilename
+                                  ? 'text-[#16A34A] dark:text-[#4ADE80]'
+                                  : 'text-[#8A92A0]'
+                              }
+                            >
+                              {sess.matchSettings.matchByFilename ? 'Sí' : 'No'}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
                     {/* Stats & Actions */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E5EC] pt-3.5 dark:border-[#262930]">
-                      <div className="flex items-center gap-3 text-[11px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#C8D4E6] pt-3.5 dark:border-[#343D4E]">
+                      <div className="flex items-center gap-3 text-[11px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
                         <span>
                           Analizadas:{' '}
                           <strong className="font-mono text-[#14171F] dark:text-[#F1F3F5]">
@@ -1102,9 +1288,9 @@ export function AccountWorkspaceView({
                           type="button"
                           disabled={!isVerified}
                           onClick={() => openEditSessionComposer(sess)}
-                          className="rounded-lg border border-[#E2E5EC] px-2.5 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] disabled:opacity-40 dark:border-[#282B33] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                          className="rounded-lg border border-[#B6C5DC] bg-[#F4F7FB] px-2.5 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F5F8FC] disabled:opacity-40 dark:border-[#424D63] dark:bg-[#2B3343] dark:text-[#F1F3F5] dark:hover:bg-[#333D50]"
                         >
-                          Editar discos
+                          Editar sesión
                         </button>
                         <button
                           type="button"
@@ -1152,7 +1338,7 @@ export function AccountWorkspaceView({
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   historyFilter === key
                     ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                    : 'border-[#E2E5EC] bg-[#FFFFFF] text-[#5A6270] hover:text-[#14171F] dark:border-[#262930] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
+                    : 'border-[#C1C9D6] bg-[#E6EBF1] text-[#47505E] hover:text-[#14171F] dark:border-[#262930] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
                 }`}
               >
                 {label}
@@ -1161,18 +1347,18 @@ export function AccountWorkspaceView({
           </div>
 
           {filteredHistory.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#D4D8E2] bg-[#FFFFFF] p-10 text-center dark:border-[#2E323C] dark:bg-[#1A1C20]">
+            <div className="rounded-xl border border-dashed border-[#B2BCCA] bg-[#E6EBF1] p-10 text-center dark:border-[#2E323C] dark:bg-[#1A1C20]">
               <History className="mx-auto h-8 w-8 text-[#8A92A0]" />
               <p className="mt-2.5 text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
                 Sin registros en este filtro todavía
               </p>
-              <p className="mt-1 text-xs text-[#5A6270] dark:text-[#9BA1AE]">
+              <p className="mt-1 text-xs text-[#47505E] dark:text-[#9BA1AE]">
                 Cada análisis, búsqueda en respaldo, sustitución o sesión que guardes quedará
                 registrada automáticamente aquí.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-[#E2E5EC] rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] dark:divide-[#262930] dark:border-[#262930] dark:bg-[#1A1C20]">
+            <div className="divide-y divide-[#C1C9D6] rounded-xl border border-[#C1C9D6] bg-[#E6EBF1] dark:divide-[#262930] dark:border-[#262930] dark:bg-[#1A1C20]">
               {filteredHistory.map((ev) => {
                 const badge = eventTypeBadge(ev.eventType);
                 return (
@@ -1195,7 +1381,7 @@ export function AccountWorkspaceView({
                         </span>
                       </div>
                       {ev.summary && (
-                        <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE]">{ev.summary}</p>
+                        <p className="text-xs text-[#47505E] dark:text-[#9BA1AE]">{ev.summary}</p>
                       )}
                       {ev.folderPath && (
                         <p className="truncate font-mono text-[11px] text-[#8A92A0]">
@@ -1205,7 +1391,7 @@ export function AccountWorkspaceView({
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <div className="flex items-center gap-2.5 font-mono text-[11px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                      <div className="flex items-center gap-2.5 font-mono text-[11px] text-[#47505E] tabular-nums dark:text-[#9BA1AE]">
                         {ev.filesCount > 0 && <span>{ev.filesCount} arch.</span>}
                         {ev.problemsCount > 0 && (
                           <span className="text-[#DC2626] dark:text-[#F87171]">
@@ -1252,7 +1438,7 @@ export function AccountWorkspaceView({
             </h2>
 
             {savedAnalyses.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#D4D8E2] bg-[#FFFFFF] p-6 text-center text-xs text-[#5A6270] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
+              <div className="rounded-xl border border-dashed border-[#B2BCCA] bg-[#E6EBF1] p-6 text-center text-xs text-[#47505E] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
                 Cuando completes un análisis con fotos dañadas o pulses «Guardar en mi cuenta»,
                 aparecerá aquí para reanudarlo sin volver a escanear.
               </div>
@@ -1261,7 +1447,7 @@ export function AccountWorkspaceView({
                 {savedAnalyses.map((an) => (
                   <div
                     key={an.id}
-                    className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#262930] dark:bg-[#1A1C20]"
+                    className="rounded-xl border border-[#B6C5DC] bg-[#EFF3F8] p-4 dark:border-[#394356] dark:bg-[#242A36]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -1269,11 +1455,11 @@ export function AccountWorkspaceView({
                           {an.primaryLabel}
                         </h3>
                         {an.primaryRootPath && (
-                          <p className="truncate font-mono text-[11px] text-[#8A92A0]">
+                          <p className="truncate font-mono text-[11px] text-[#47505E] dark:text-[#A9B4C7]">
                             {an.primaryRootPath}
                           </p>
                         )}
-                        <p className="mt-1 text-[11px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
+                        <p className="mt-1 text-[11px] text-[#47505E] tabular-nums dark:text-[#B4BCCB]">
                           {formatDateTimeEs(an.updatedAtIso)} · {an.totalAnalyzedCount} analizadas ·{' '}
                           <span className="font-semibold text-[#DC2626] dark:text-[#F87171]">
                             {an.problemCount} con errores
@@ -1285,7 +1471,7 @@ export function AccountWorkspaceView({
                         disabled={!isVerified}
                         onClick={() => void onDeleteSavedAnalysis(an.id)}
                         title="Eliminar análisis guardado"
-                        className="rounded p-1.5 text-[#8A92A0] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
+                        className="rounded p-1.5 text-[#7B8494] hover:bg-[#DC2626]/10 hover:text-[#DC2626] dark:text-[#9BA6B9] dark:hover:text-[#F87171]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1294,7 +1480,7 @@ export function AccountWorkspaceView({
                       <button
                         type="button"
                         onClick={() => onLoadSavedAnalysis(an.id, false)}
-                        className="rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#282B33] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                        className="rounded-lg border border-[#B6C5DC] bg-[#F4F7FB] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#F5F8FC] dark:border-[#424D63] dark:bg-[#2B3343] dark:text-[#F1F3F5] dark:hover:bg-[#333D50]"
                       >
                         Cargar en Paso 1
                       </button>
@@ -1320,7 +1506,7 @@ export function AccountWorkspaceView({
             </h2>
 
             {savedBatchPresets.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#D4D8E2] bg-[#FFFFFF] p-6 text-center text-xs text-[#5A6270] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
+              <div className="rounded-xl border border-dashed border-[#B2BCCA] bg-[#E6EBF1] p-6 text-center text-xs text-[#47505E] dark:border-[#2E323C] dark:bg-[#1A1C20] dark:text-[#9BA1AE]">
                 Los lotes de carpetas que guardes en el Paso 2 también se sincronizan
                 automáticamente con tu cuenta.
               </div>
@@ -1329,14 +1515,14 @@ export function AccountWorkspaceView({
                 {savedBatchPresets.map((preset) => (
                   <div
                     key={preset.id}
-                    className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-4 dark:border-[#262930] dark:bg-[#1A1C20]"
+                    className="rounded-xl border border-[#B6C5DC] bg-[#EFF3F8] p-4 dark:border-[#394356] dark:bg-[#242A36]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className="truncate text-sm font-bold text-[#14171F] dark:text-[#F1F3F5]">
                           {preset.name}
                         </h3>
-                        <p className="mt-0.5 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+                        <p className="mt-0.5 text-[11px] text-[#47505E] dark:text-[#B4BCCB]">
                           {preset.folders.length}{' '}
                           {preset.folders.length === 1 ? 'carpeta' : 'carpetas'} ·{' '}
                           {formatDateTimeEs(preset.savedAt)}
@@ -1345,7 +1531,7 @@ export function AccountWorkspaceView({
                           {preset.folders.map((f, idx) => (
                             <span
                               key={`${f.label}-${idx}`}
-                              className="rounded bg-[#F6F7F9] px-2 py-0.5 text-[11px] text-[#5A6270] dark:bg-[#14161A] dark:text-[#9BA1AE]"
+                              className="rounded border border-[#C8D4E6] bg-[#F4F7FB] px-2 py-0.5 text-[11px] text-[#4A5568] dark:border-[#343D4E] dark:bg-[#1D222D] dark:text-[#CBD5E1]"
                             >
                               {f.label}
                             </span>

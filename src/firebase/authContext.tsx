@@ -16,6 +16,7 @@ export interface AuthActionResult {
   ok: boolean;
   error?: string;
   needsEmailProviderSetup?: boolean;
+  unauthorizedDomain?: string;
   needsVerification?: boolean;
 }
 
@@ -41,6 +42,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 function mapFirebaseAuthError(err: unknown): {
   message: string;
   needsEmailProviderSetup?: boolean;
+  unauthorizedDomain?: string;
 } {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
@@ -48,6 +50,18 @@ function mapFirebaseAuthError(err: unknown): {
       : '';
 
   switch (code) {
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location.hostname
+          ? window.location.hostname
+          : '';
+      return {
+        unauthorizedDomain: host,
+        message: host
+          ? `Este dominio (${host}) aún no está autorizado en Firebase Authentication. Añádelo en la consola de Firebase → Authentication → Settings → Dominios autorizados.`
+          : 'Este dominio aún no está autorizado en Firebase Authentication. Añádelo en Authentication → Settings → Dominios autorizados.',
+      };
+    }
     case 'auth/operation-not-allowed':
       return {
         needsEmailProviderSetup: true,
@@ -112,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ok: false,
         error: mapped.message,
         needsEmailProviderSetup: mapped.needsEmailProviderSetup,
+        unauthorizedDomain: mapped.unauthorizedDomain,
       };
     }
   }, []);
@@ -129,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ok: false,
           error: mapped.message,
           needsEmailProviderSetup: mapped.needsEmailProviderSetup,
+          unauthorizedDomain: mapped.unauthorizedDomain,
         };
       }
     },
@@ -157,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ok: false,
           error: mapped.message,
           needsEmailProviderSetup: mapped.needsEmailProviderSetup,
+          unauthorizedDomain: mapped.unauthorizedDomain,
         };
       }
     },
@@ -196,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ok: false,
         error: mapped.message,
         needsEmailProviderSetup: mapped.needsEmailProviderSetup,
+        unauthorizedDomain: mapped.unauthorizedDomain,
       };
     }
   }, []);

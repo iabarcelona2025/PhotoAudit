@@ -97,6 +97,26 @@ service cloud.firestore {
         && (disk.kind == 'native' || disk.kind == 'browser_input' || disk.kind == 'none');
     }
 
+    function isValidSessionMatchSettings(m) {
+      return m is map
+        && m.keys().hasAll([
+          'maxDHashDistance',
+          'maxTopDHashDistance',
+          'minReplacementScalePercent',
+          'matchByFilename'
+        ])
+        && m.keys().hasOnly([
+          'maxDHashDistance',
+          'maxTopDHashDistance',
+          'minReplacementScalePercent',
+          'matchByFilename'
+        ])
+        && m.maxDHashDistance is number && m.maxDHashDistance >= 2 && m.maxDHashDistance <= 19
+        && m.maxTopDHashDistance is number && m.maxTopDHashDistance >= 2 && m.maxTopDHashDistance <= 19
+        && m.minReplacementScalePercent is number && m.minReplacementScalePercent >= 0 && m.minReplacementScalePercent <= 100
+        && m.matchByFilename is bool;
+    }
+
     function isValidRecoverySession(data, userId, sessionId) {
       return data.keys().hasAll([
         'id',
@@ -123,6 +143,7 @@ service cloud.firestore {
         'lastAnalyzedCount',
         'lastProblemCount',
         'lastReplacedCount',
+        'matchSettings',
         'createdAt',
         'updatedAt'
       ])
@@ -142,6 +163,7 @@ service cloud.firestore {
       && data.lastAnalyzedCount is number && data.lastAnalyzedCount >= 0 && data.lastAnalyzedCount <= 500000
       && data.lastProblemCount is number && data.lastProblemCount >= 0 && data.lastProblemCount <= 500000
       && data.lastReplacedCount is number && data.lastReplacedCount >= 0 && data.lastReplacedCount <= 500000
+      && (!('matchSettings' in data) || isValidSessionMatchSettings(data.matchSettings))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -420,12 +442,14 @@ service cloud.firestore {
           && (
             // Action: Rename session or edit notes
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'updatedAt'])
-            // Action: Update primary disk and/or recovery disks
-            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'updatedAt'])
-            // Action: Sync latest scan/replacement counters
-            || incoming().diff(existing()).affectedKeys().hasOnly(['primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
+            // Action: Update per-session matching criteria
+            || incoming().diff(existing()).affectedKeys().hasOnly(['matchSettings', 'updatedAt'])
+            // Action: Update primary disk, recovery disks, and/or matching criteria
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'matchSettings', 'updatedAt'])
+            // Action: Sync latest scan/replacement counters and matching settings
+            || incoming().diff(existing()).affectedKeys().hasOnly(['primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'matchSettings', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
             // Action: Full session sync
-            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'matchSettings', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
           )
           && parentUserExists(userId);
 

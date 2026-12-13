@@ -32,12 +32,12 @@ export function RowProfileChart({ primary, secondary }: RowProfileChartProps) {
         <span className="font-medium text-[#14171F] dark:text-[#F1F3F5]">
           Perfil horizontal de detalle (0 % arriba → 100 % abajo)
         </span>
-        <span className="text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+        <span className="text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
           Varianza ≈ 0 en tono gris indica franja gris (ignora negro)
         </span>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] p-3 dark:border-[#282B33] dark:bg-[#121316]">
+      <div className="overflow-hidden rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-3 dark:border-[#282B33] dark:bg-[#121316]">
         <svg
           viewBox={`0 0 ${w} ${h}`}
           className="h-24 w-full"
@@ -91,7 +91,7 @@ export function RowProfileChart({ primary, secondary }: RowProfileChartProps) {
           )}
         </svg>
 
-        <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-[#5A6270] dark:text-[#9BA1AE]">
+        <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-[#47505E] dark:text-[#9BA1AE]">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-3 bg-[#F59E0B]" />
             Dispositivo 1

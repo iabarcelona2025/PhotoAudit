@@ -32,10 +32,10 @@ export function WorkspaceToolbar({
   isCompareLocked = false,
 }: WorkspaceToolbarProps) {
   return (
-    <div className="border-b border-[#E2E5EC] bg-[#F6F7F9] dark:border-[#262930] dark:bg-[#16181C]">
+    <div className="border-b border-[#C1C9D6] bg-[#D7DCE4] dark:border-[#262930] dark:bg-[#16181C]">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
         {/* Left: Quiet unboxed session summary */}
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#47505E] dark:text-[#9BA1AE] tabular-nums">
           {activeSessionName && (
             <>
               <button
@@ -119,7 +119,7 @@ export function WorkspaceToolbar({
             <button
               type="button"
               onClick={onClearSession}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#5A6270] whitespace-nowrap shrink-0 transition-colors hover:text-[#DC2626] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#47505E] whitespace-nowrap shrink-0 transition-colors hover:text-[#DC2626] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Limpiar análisis
@@ -130,7 +130,7 @@ export function WorkspaceToolbar({
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a estudio oscuro'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#14171F] whitespace-nowrap shrink-0 transition-colors hover:bg-[#F1F3F7] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C1C9D6] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] whitespace-nowrap shrink-0 transition-colors hover:bg-[#CED5DF] dark:border-[#282B33] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
           >
             {theme === 'dark' ? (
               <>

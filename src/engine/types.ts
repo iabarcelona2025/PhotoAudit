@@ -19,7 +19,22 @@ export type ReplacementMatchMethod =
   | 'sha256'
   | 'dhash'
   | 'dhash_top'
+  | 'exif_thumb'
+  | 'exif_shot'
+  | 'binary_chunks'
+  | 'exact_size'
   | 'filename';
+
+export interface ExifShotFingerprint {
+  dateTimeOriginal: string;
+  subSec?: string;
+  make?: string;
+  model?: string;
+  exposureTime?: number;
+  fNumber?: number;
+  iso?: number;
+  focalLength?: number;
+}
 
 export type ReplacementStatus =
   | 'pending'
@@ -80,6 +95,10 @@ export interface PhotoFileRecord {
   colorSigTop?: number[] | null;
   pixelLuma16?: number[] | null;
   pixelRgb8?: number[] | null;
+  exifThumbLuma16?: number[] | null;
+  exifThumbRgb8?: number[] | null;
+  exifShot?: ExifShotFingerprint | null;
+  binaryChunkHashes?: string[] | null;
   visualEntropy?: number;
   visualEntropyTop?: number;
   thumbnailUrl: string | null;

@@ -1,5 +1,11 @@
 import { getExtension } from './fsAdapter';
 import {
+  computeBinaryChunkHashes,
+  computeTrimmedThumbPixelGrids,
+  extractExifShotFingerprint,
+  extractFallbackEmbeddedJpegs,
+} from './forensicFingerprints';
+import {
   BandAnalysisResult,
   FileEntryRef,
   FolderOrigin,
@@ -2738,7 +2744,10 @@ export async function analyzePhotoFile(
     decodeBlob = new Blob([buffer]);
   }
 
-  // 5. Visual pixel decoding & anomaly analysis
+  // 5. Visual pixel decoding & internal forensic fingerprints
+  const exifShot = extractExifShotFingerprint(bytes, format);
+  const binaryChunkHashes = computeBinaryChunkHashes(bytes);
+
   let decodesOk = false;
   let width = headerDims?.width ?? 0;
   let height = headerDims?.height ?? 0;
@@ -2750,6 +2759,8 @@ export async function analyzePhotoFile(
   let colorSigTop: number[] | null = null;
   let pixelLuma16: number[] | null = null;
   let pixelRgb8: number[] | null = null;
+  let exifThumbLuma16: number[] | null = null;
+  let exifThumbRgb8: number[] | null = null;
   let visualEntropy = 0;
   let visualEntropyTop = 0;
   let bandAnalysis: BandAnalysisResult | null = null;
@@ -2863,6 +2874,31 @@ export async function analyzePhotoFile(
           ? 'El contenedor binario parece válido pero no incluye JPEG embebido para inspección visual.'
           : 'El navegador no pudo renderizar los píxeles de este archivo.',
       });
+
+      // Forensic fallback: try decoding any surviving internal EXIF IFD1 thumbnail / secondary JPEG stream
+      // purely to extract pixel grids for matching (main file remains marked undecodable / damaged)
+      if (bytes.length >= 1024) {
+        const embeddedCandidates = extractFallbackEmbeddedJpegs(bytes);
+        for (const streamBuf of embeddedCandidates) {
+          const thumbDec = await decodeImageSource(new Blob([streamBuf], { type: 'image/jpeg' }));
+          if (thumbDec && thumbDec.width >= 32 && thumbDec.height >= 32) {
+            try {
+              const thumbGrids = computeTrimmedThumbPixelGrids(
+                thumbDec.source,
+                thumbDec.width,
+                thumbDec.height
+              );
+              if (thumbGrids.pixelLuma16.length === 256 && thumbGrids.pixelRgb8.length === 192) {
+                exifThumbLuma16 = thumbGrids.pixelLuma16;
+                exifThumbRgb8 = thumbGrids.pixelRgb8;
+                break;
+              }
+            } finally {
+              thumbDec.cleanup();
+            }
+          }
+        }
+      }
     }
   }
 
@@ -2919,6 +2955,10 @@ export async function analyzePhotoFile(
     colorSigTop,
     pixelLuma16,
     pixelRgb8,
+    exifThumbLuma16,
+    exifThumbRgb8,
+    exifShot,
+    binaryChunkHashes: binaryChunkHashes.length > 0 ? binaryChunkHashes : null,
     visualEntropy,
     visualEntropyTop,
     thumbnailUrl,

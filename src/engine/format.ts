@@ -61,6 +61,14 @@ export function formatMatchMethodLabel(method: ReplacementMatchMethod): string {
       return 'Coincidencia de píxeles';
     case 'dhash_top':
       return 'Zona superior intacta (píxeles)';
+    case 'exif_thumb':
+      return 'Miniatura EXIF interna (píxeles)';
+    case 'exif_shot':
+      return 'Metadatos EXIF de disparo';
+    case 'binary_chunks':
+      return 'Fragmentos binarios intactos';
+    case 'exact_size':
+      return 'Tamaño exacto al byte';
     case 'filename':
       return 'Nombre de archivo';
   }

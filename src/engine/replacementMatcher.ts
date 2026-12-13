@@ -1,6 +1,7 @@
 import { joinSafePath } from './fsAdapter';
 import {
   DirectoryAdapter,
+  ExifShotFingerprint,
   ImageFormatKind,
   PhotoFileRecord,
   QUARANTINE_DIR,
@@ -318,6 +319,58 @@ const STRUCTURAL_TRUNCATION_CODES = new Set([
 function hasStructuralLowerCorruption(problem: PhotoFileRecord): boolean {
   if (problem.eofMarkerOk === false) return true;
   return problem.findings.some((f) => STRUCTURAL_TRUNCATION_CODES.has(f.code));
+}
+
+function numericClose(a: number | undefined, b: number | undefined, relTol = 0.03): boolean {
+  if (a === undefined || b === undefined) return true;
+  const maxV = Math.max(Math.abs(a), Math.abs(b), 1e-9);
+  return Math.abs(a - b) / maxV <= relTol;
+}
+
+/**
+ * Matches two photos by internal EXIF capture metadata (exact capture second + subseconds +
+ * camera model + exposure settings), even across different names, formats, and file sizes.
+ */
+function matchesExifShot(
+  a: ExifShotFingerprint | null | undefined,
+  b: ExifShotFingerprint | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (!a.dateTimeOriginal || a.dateTimeOriginal !== b.dateTimeOriginal) return false;
+
+  if (a.subSec && b.subSec && a.subSec !== b.subSec) return false;
+  if (a.model && b.model && a.model !== b.model) return false;
+  if (!numericClose(a.exposureTime, b.exposureTime)) return false;
+  if (!numericClose(a.fNumber, b.fNumber)) return false;
+  if (!numericClose(a.iso, b.iso, 0.01)) return false;
+  if (!numericClose(a.focalLength, b.focalLength)) return false;
+
+  // Require at least one corroborating camera/capture attribute besides the timestamp
+  const corroborated =
+    Boolean(a.subSec && b.subSec && a.subSec === b.subSec) ||
+    Boolean(a.model && b.model && a.model === b.model) ||
+    (a.iso !== undefined && b.iso !== undefined) ||
+    (a.exposureTime !== undefined && b.exposureTime !== undefined) ||
+    (a.fNumber !== undefined && b.fNumber !== undefined) ||
+    (a.focalLength !== undefined && b.focalLength !== undefined);
+
+  return corroborated;
+}
+
+/**
+ * Counts how many intact high-entropy 4 KB binary blocks match at identical offsets (>= 16 KB).
+ */
+function countSharedBinaryChunks(
+  a: string[] | null | undefined,
+  b: string[] | null | undefined
+): number {
+  if (!a || !b || a.length < 2 || b.length < 2) return 0;
+  const setA = new Set(a);
+  let shared = 0;
+  for (const h of b) {
+    if (setA.has(h)) shared++;
+  }
+  return shared;
 }
 
 export function extractNormalizedExtension(filename: string): string {
@@ -707,7 +760,113 @@ export function findMatchesForBackupCandidate(
       }
     }
 
-    // 5. Optional normalized filename + same-extension match (essential when damaged file failed to decode at all)
+    // 5. Internal Forensic Attempt 1: Surviving EXIF IFD1 thumbnail pixel matching (for undecodable RAW/JPG)
+    if (
+      !problem.decodesOk &&
+      problem.exifThumbLuma16 &&
+      problem.exifThumbLuma16.length === 256 &&
+      candidate.pixelLuma16 &&
+      candidate.pixelLuma16.length === 256
+    ) {
+      let bestThumb: PurePixelScore | null = null;
+      const allRotations: RotationDeg[] = [0, 90, 180, 270];
+      for (const rot of allRotations) {
+        const score = comparePurePixelGrids(
+          problem.exifThumbLuma16,
+          problem.exifThumbRgb8,
+          candidate.pixelLuma16,
+          candidate.pixelRgb8,
+          16,
+          rot
+        );
+        if (
+          score.usableContrastOk &&
+          score.lumaCorr >= Math.min(0.9, minLumaCorr) &&
+          score.gradCorr >= Math.min(0.76, minGradCorr) &&
+          score.rgbCorr >= Math.min(0.87, minRgbCorr) &&
+          score.rgbMae <= Math.max(34, maxRgbMae) &&
+          score.centeredLumaMae <= Math.max(28, maxCenteredLumaMae)
+        ) {
+          if (!bestThumb || score.equivalentDist < bestThumb.equivalentDist) {
+            bestThumb = score;
+          }
+        }
+      }
+
+      if (bestThumb) {
+        hits.push({
+          problemPhoto: problem,
+          matchMethod: 'exif_thumb',
+          hammingDistance: bestThumb.equivalentDist,
+        });
+        continue;
+      }
+    }
+
+    // 6. Internal Forensic Attempt 2: Internal EXIF capture metadata (timestamp + subsec + camera + exposure)
+    if (matchesExifShot(problem.exifShot, candidate.exifShot)) {
+      let visuallyContradicted = false;
+      if (
+        problem.decodesOk &&
+        problem.pixelLuma16 &&
+        candidate.pixelLuma16 &&
+        problem.pixelLuma16.length === 256 &&
+        candidate.pixelLuma16.length === 256
+      ) {
+        let bestCorr = -1;
+        for (const rot of [0, 90, 180, 270] as RotationDeg[]) {
+          const s = comparePurePixelGrids(
+            problem.pixelLuma16,
+            problem.pixelRgb8,
+            candidate.pixelLuma16,
+            candidate.pixelRgb8,
+            16,
+            rot
+          );
+          if (s.lumaCorr > bestCorr) bestCorr = s.lumaCorr;
+        }
+        // Prevent burst-mode same-second collisions when both photos are visually readable and totally different
+        if (bestCorr < 0.35) {
+          visuallyContradicted = true;
+        }
+      }
+
+      if (!visuallyContradicted) {
+        hits.push({
+          problemPhoto: problem,
+          matchMethod: 'exif_shot',
+          hammingDistance: null,
+        });
+        continue;
+      }
+    }
+
+    // 7. Internal Forensic Attempt 3: Surviving intact 4 KB binary blocks deep inside the file
+    if (countSharedBinaryChunks(problem.binaryChunkHashes, candidate.binaryChunkHashes) >= 2) {
+      hits.push({
+        problemPhoto: problem,
+        matchMethod: 'binary_chunks',
+        hammingDistance: 0,
+      });
+      continue;
+    }
+
+    // 8. Internal Forensic Attempt 4: Exact byte-size match (rescues 100% zero-filled undecodable files)
+    if (
+      !problem.decodesOk &&
+      problem.size >= 100 * 1024 &&
+      problem.size % 65536 !== 0 &&
+      candidate.size === problem.size
+    ) {
+      hits.push({
+        problemPhoto: problem,
+        matchMethod: 'exact_size',
+        hammingDistance: null,
+      });
+      continue;
+    }
+
+    // 9. Optional normalized filename + same-extension match (when checkbox is enabled)
     if (config.matchByFilename && sameBaseName && sameExtension) {
       const dist =
         candidate.dHash && problem.dHash

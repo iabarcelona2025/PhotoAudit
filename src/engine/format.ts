@@ -69,6 +69,8 @@ export function formatMatchMethodLabel(method: ReplacementMatchMethod): string {
       return 'Fragmentos binarios intactos';
     case 'exact_size':
       return 'Tamaño exacto al byte';
+    case 'file_timestamp':
+      return 'Fecha exacta de captura / archivo';
     case 'filename':
       return 'Nombre de archivo';
   }

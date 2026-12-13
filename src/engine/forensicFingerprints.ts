@@ -42,6 +42,7 @@ function parseTiffExifBlock(
     7: 1,
     9: 4,
     10: 8,
+    13: 4,
   };
 
   let make = '';
@@ -84,7 +85,7 @@ function parseTiffExifBlock(
       if (count <= 2) return view.getUint16(valFieldOff, isLE);
       const ptr = view.getUint32(valFieldOff, isLE);
       if (ptr + 2 <= tiffLen) return view.getUint16(ptr, isLE);
-    } else if (type === 4) {
+    } else if (type === 4 || type === 13) {
       if (count === 1) return view.getUint32(valFieldOff, isLE);
       const ptr = view.getUint32(valFieldOff, isLE);
       if (ptr + 4 <= tiffLen) return view.getUint32(ptr, isLE);
@@ -131,7 +132,7 @@ function parseTiffExifBlock(
         if (v && v >= 25 && v <= 1_000_000) iso = v;
       } else if (tag === 0x920a && focalLength === undefined) {
         focalLength = readRationalValue(type, valOff);
-      } else if (tag === 0x8769 && (type === 4 || type === 3)) {
+      } else if (tag === 0x8769 && (type === 4 || type === 3 || type === 13)) {
         const subOff = readShortOrLong(type, count, valOff);
         if (subOff && subOff >= 8 && subOff + 2 <= tiffLen) {
           walkIfd(subOff, depth + 1);
@@ -161,8 +162,115 @@ function normalizeExifDate(raw: string): string {
   const m = /(\d{4})[:\-](\d{2})[:\-](\d{2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(raw);
   if (!m) return '';
   const year = Number(m[1]);
-  if (year < 1990 || year > 2100) return '';
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const min = Number(m[5]);
+  const sec = Number(m[6]);
+  if (
+    year < 1990 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    min > 59 ||
+    sec > 59
+  ) {
+    return '';
+  }
   return `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
+}
+
+export function parseExifDateToLocalMs(exifDate: string | undefined): number | null {
+  if (!exifDate) return null;
+  const m = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(exifDate);
+  if (!m) return null;
+  const ms = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+    0
+  ).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+const KNOWN_CAMERA_MAKES = [
+  'canon',
+  'nikon',
+  'sony',
+  'fujifilm',
+  'olympus',
+  'panasonic',
+  'pentax',
+  'leica',
+  'apple',
+  'samsung',
+  'dji',
+  'gopro',
+  'hasselblad',
+  'sigma',
+  'ricoh',
+  'kodak',
+  'om digital',
+];
+
+/**
+ * Last-resort raw ASCII scan in the first 512 KB for files whose byte-0 TIFF/JPEG header
+ * is corrupted (UNKNOWN_MAGIC_HEADER), rescuing surviving EXIF timestamps and camera brand.
+ */
+function extractRawAsciiExifFallback(bytes: Uint8Array): ExifShotFingerprint | null {
+  const scanLen = Math.min(bytes.length, 512 * 1024);
+  if (scanLen < 64) return null;
+
+  let foundDate = '';
+  const limit = scanLen - 19;
+  for (let i = 0; i <= limit; i++) {
+    // Fast-check '19' or '20' followed by two digits and ':' at +4, ':' at +7, ' ' at +10, ':' at +13, ':' at +16
+    const b0 = bytes[i];
+    if (b0 !== 0x31 && b0 !== 0x32) continue;
+    if (
+      bytes[i + 4] === 0x3a &&
+      bytes[i + 7] === 0x3a &&
+      bytes[i + 10] === 0x20 &&
+      bytes[i + 13] === 0x3a &&
+      bytes[i + 16] === 0x3a
+    ) {
+      const candidate = readAsciiSafe(bytes, i, 19);
+      const norm = normalizeExifDate(candidate);
+      if (norm) {
+        foundDate = norm;
+        break;
+      }
+    }
+  }
+
+  if (!foundDate) return null;
+
+  // Build lowercase printable ASCII extract from first 64 KB to detect surviving camera make
+  const metaScanLen = Math.min(bytes.length, 64 * 1024);
+  let text = '';
+  for (let i = 0; i < metaScanLen; i++) {
+    const ch = bytes[i];
+    text += ch >= 32 && ch <= 126 ? String.fromCharCode(ch).toLowerCase() : ' ';
+  }
+
+  let detectedMake: string | undefined;
+  for (const make of KNOWN_CAMERA_MAKES) {
+    if (text.includes(make)) {
+      detectedMake = make;
+      break;
+    }
+  }
+
+  return {
+    dateTimeOriginal: foundDate,
+    make: detectedMake,
+  };
 }
 
 /**
@@ -234,16 +342,19 @@ export function extractExifShotFingerprint(
     }
   }
 
-  return null;
+  // 4. Raw ASCII EXIF rescue when byte-0 TIFF/JPEG header is corrupted (e.g. UNKNOWN_MAGIC_HEADER)
+  return extractRawAsciiExifFallback(bytes);
 }
 
 /**
- * Extracts all complete embedded JPEG streams (`FF D8 FF ... FF D9`) inside a file
- * (such as EXIF IFD1 160x120 thumbnails or secondary RAW previews), sorted smallest-to-largest
- * or largest-to-smallest, for visual recovery when the main image fails to decode.
+ * Extracts embedded JPEG streams (`FF D8 FF ... FF D9`) inside a file
+ * (such as EXIF IFD1 160x120 thumbnails or secondary RAW previews), and falls back
+ * to truncated `FF D8 FF` slices if no closing `FF D9` survived, for visual recovery
+ * when the main image fails to decode.
  */
 export function extractFallbackEmbeddedJpegs(bytes: Uint8Array): ArrayBuffer[] {
   const streams: Array<{ start: number; end: number; len: number }> = [];
+  const truncatedStarts: number[] = [];
   const maxScan = Math.min(bytes.length - 4, 24 * 1024 * 1024);
 
   for (let i = 2; i < maxScan; i++) {
@@ -256,6 +367,7 @@ export function extractFallbackEmbeddedJpegs(bytes: Uint8Array): ArrayBuffer[] {
         m === 0xc4 ||
         m === 0xfe
       ) {
+        let foundEnd = false;
         const searchEnd = Math.min(bytes.length - 1, i + 8 * 1024 * 1024);
         for (let j = i + 4; j < searchEnd; j++) {
           if (bytes[j] === 0xff && bytes[j + 1] === 0xd9) {
@@ -264,17 +376,29 @@ export function extractFallbackEmbeddedJpegs(bytes: Uint8Array): ArrayBuffer[] {
               streams.push({ start: i, end: j + 2, len });
             }
             i = j + 1;
+            foundEnd = true;
             break;
           }
+        }
+        if (!foundEnd && truncatedStarts.length < 3 && i < 8 * 1024 * 1024) {
+          truncatedStarts.push(i);
         }
         if (streams.length >= 8) break;
       }
     }
   }
 
-  // Try larger previews first, then fall back to smaller IFD1 EXIF thumbnails
-  streams.sort((a, b) => b.len - a.len);
-  return streams.slice(0, 5).map((s) => bytes.slice(s.start, s.end).buffer);
+  if (streams.length > 0) {
+    // Try larger previews first, then fall back to smaller IFD1 EXIF thumbnails
+    streams.sort((a, b) => b.len - a.len);
+    return streams.slice(0, 5).map((s) => bytes.slice(s.start, s.end).buffer);
+  }
+
+  // Fallback for truncated embedded JPEGs without closing FF D9 (some browsers can still decode partial rows)
+  return truncatedStarts.map((start) => {
+    const end = Math.min(bytes.length, start + 512 * 1024);
+    return bytes.slice(start, end).buffer;
+  });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { parseExifDateToLocalMs } from './forensicFingerprints';
 import { joinSafePath } from './fsAdapter';
 import {
   DirectoryAdapter,
@@ -339,6 +340,7 @@ function matchesExifShot(
   if (!a.dateTimeOriginal || a.dateTimeOriginal !== b.dateTimeOriginal) return false;
 
   if (a.subSec && b.subSec && a.subSec !== b.subSec) return false;
+  if (a.make && b.make && a.make !== b.make) return false;
   if (a.model && b.model && a.model !== b.model) return false;
   if (!numericClose(a.exposureTime, b.exposureTime)) return false;
   if (!numericClose(a.fNumber, b.fNumber)) return false;
@@ -349,6 +351,7 @@ function matchesExifShot(
   const corroborated =
     Boolean(a.subSec && b.subSec && a.subSec === b.subSec) ||
     Boolean(a.model && b.model && a.model === b.model) ||
+    Boolean(a.make && b.make && a.make === b.make) ||
     (a.iso !== undefined && b.iso !== undefined) ||
     (a.exposureTime !== undefined && b.exposureTime !== undefined) ||
     (a.fNumber !== undefined && b.fNumber !== undefined) ||
@@ -518,6 +521,18 @@ export function findMatchesForBackupCandidate(
   const diffNameMinColorCorr = 0.91 - sliderRelax * 0.08;
   const sameNameMaxColorDiff = 26 + sliderRelax * 18;
   const sameNameMinColorCorr = 0.8 - sliderRelax * 0.12;
+
+  // Pre-count 2-second mtime buckets among undecodable problem photos so batch-recovered
+  // folders where dozens of files share one identical timestamp never cause false matches.
+  const undecodableMtimeBuckets = new Map<number, number>();
+  for (const p of problemPhotos) {
+    if (!p.decodesOk && p.lastModified > 0) {
+      const bucket = Math.floor(p.lastModified / 2000);
+      undecodableMtimeBuckets.set(bucket, (undecodableMtimeBuckets.get(bucket) ?? 0) + 1);
+    }
+  }
+  const candidateExifMs = parseExifDateToLocalMs(candidate.exifShot?.dateTimeOriginal);
+  const tenMinutesAgoMs = Date.now() - 10 * 60 * 1000;
 
   for (const problem of problemPhotos) {
     const sameBaseName = normalizeBaseName(problem.name) === candidateNormName;
@@ -866,7 +881,33 @@ export function findMatchesForBackupCandidate(
       continue;
     }
 
-    // 9. Optional normalized filename + same-extension match (when checkbox is enabled)
+    // 9. Internal Forensic Attempt 5: Exact capture/file timestamp match for severely corrupted undecodable files
+    // Rescues completely unreadable files (e.g. UNKNOWN_MAGIC_HEADER .CR2) against healthy copies even with
+    // different name, different extension, and different byte size (e.g. JPG vs CR2) when the file's
+    // original disk timestamp matches the healthy photo's EXIF shutter second (or exact preserved mtime).
+    if (!problem.decodesOk && problem.lastModified > 0) {
+      const bucket = Math.floor(problem.lastModified / 2000);
+      const isUniqueTimestamp = (undecodableMtimeBuckets.get(bucket) ?? 0) <= 2;
+      if (isUniqueTimestamp) {
+        const matchesCandidateExifSecond =
+          candidateExifMs !== null && Math.abs(problem.lastModified - candidateExifMs) <= 2500;
+        const matchesPreservedMtime =
+          candidate.lastModified > 0 &&
+          problem.lastModified < tenMinutesAgoMs &&
+          Math.abs(problem.lastModified - candidate.lastModified) <= 2000;
+
+        if (matchesCandidateExifSecond || matchesPreservedMtime) {
+          hits.push({
+            problemPhoto: problem,
+            matchMethod: 'file_timestamp',
+            hammingDistance: null,
+          });
+          continue;
+        }
+      }
+    }
+
+    // 10. Optional normalized filename + same-extension match (when checkbox is enabled)
     if (config.matchByFilename && sameBaseName && sameExtension) {
       const dist =
         candidate.dHash && problem.dHash

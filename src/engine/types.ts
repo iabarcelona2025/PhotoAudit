@@ -23,6 +23,7 @@ export type ReplacementMatchMethod =
   | 'exif_shot'
   | 'binary_chunks'
   | 'exact_size'
+  | 'file_timestamp'
   | 'filename';
 
 export interface ExifShotFingerprint {

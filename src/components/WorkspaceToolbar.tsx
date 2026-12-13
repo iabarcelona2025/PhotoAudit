@@ -1,4 +1,4 @@
-import { FolderOpen, Moon, Sun, Trash2 } from 'lucide-react';
+import { FolderOpen, HardDrive, Moon, Save, Sun, Trash2 } from 'lucide-react';
 
 interface WorkspaceToolbarProps {
   theme: 'dark' | 'light';
@@ -7,6 +7,9 @@ interface WorkspaceToolbarProps {
   totalPrimary: number;
   problemCount: number;
   replacementsCount: number;
+  activeSessionName: string | null;
+  onJumpSessions: () => void;
+  onSyncActiveSession?: () => void;
   onJumpReplacements: () => void;
   onClearSession: () => void;
   hasSessionData: boolean;
@@ -20,6 +23,9 @@ export function WorkspaceToolbar({
   totalPrimary,
   problemCount,
   replacementsCount,
+  activeSessionName,
+  onJumpSessions,
+  onSyncActiveSession,
   onJumpReplacements,
   onClearSession,
   hasSessionData,
@@ -30,6 +36,20 @@ export function WorkspaceToolbar({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
         {/* Left: Quiet unboxed session summary */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+          {activeSessionName && (
+            <>
+              <button
+                type="button"
+                onClick={onJumpSessions}
+                className="inline-flex items-center gap-1.5 font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+              >
+                <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                Sesión: {activeSessionName}
+              </button>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+
           {primaryDisplayPath ? (
             <>
               <span className="inline-flex items-center gap-1.5">
@@ -77,14 +97,24 @@ export function WorkspaceToolbar({
             </>
           ) : (
             <span>
-              100 % local en el navegador · Sin servidor · Compatible con Brave, Safari, Chrome y
-              Edge
+              Fotos 100 % locales en tu ordenador · Sesiones e histórico privados por cuenta
             </span>
           )}
         </div>
 
-        {/* Right: Reset session + Theme switch */}
+        {/* Right: Sync active session + Reset + Theme switch */}
         <div className="flex items-center gap-2">
+          {activeSessionName && onSyncActiveSession && (
+            <button
+              type="button"
+              onClick={onSyncActiveSession}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2563EB]/35 bg-[#2563EB]/10 px-3 py-1.5 text-xs font-semibold text-[#2563EB] whitespace-nowrap shrink-0 transition-colors hover:bg-[#2563EB]/15 dark:text-[#60A5FA]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Guardar en sesión
+            </button>
+          )}
+
           {hasSessionData && (
             <button
               type="button"

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   ClipboardPaste,
+  Cloud,
   Copy,
   Download,
   Eye,
@@ -73,6 +74,8 @@ interface Step1AnalyzerViewProps {
   onLoadSimulation: () => void;
   onCancelScan: () => void;
   onGoToStep2: () => void;
+  canSaveToAccount?: boolean;
+  onSaveAnalysisToAccount?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -101,6 +104,8 @@ export function Step1AnalyzerView({
   onLoadSimulation,
   onCancelScan,
   onGoToStep2,
+  canSaveToAccount = false,
+  onSaveAnalysisToAccount,
   onToast,
 }: Step1AnalyzerViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -888,6 +893,18 @@ export function Step1AnalyzerView({
                       <Download className="h-3.5 w-3.5" />
                       Guardar análisis (.json)
                     </button>
+                    {canSaveToAccount && onSaveAnalysisToAccount && (
+                      <button
+                        type="button"
+                        disabled={counts.problems === 0 || isScanning}
+                        onClick={onSaveAnalysisToAccount}
+                        title="Guarda el análisis en tu cuenta personal para recuperarlo desde cualquier dispositivo"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#16A34A]/40 bg-[#16A34A]/10 px-3 py-1.5 text-xs font-semibold text-[#15803D] hover:bg-[#16A34A]/15 disabled:opacity-40 dark:border-[#4ADE80]/35 dark:bg-[#16A34A]/15 dark:text-[#4ADE80] whitespace-nowrap"
+                      >
+                        <Cloud className="h-3.5 w-3.5" />
+                        Guardar en mi cuenta
+                      </button>
+                    )}
                   </div>
                 </div>
 

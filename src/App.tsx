@@ -1,18 +1,59 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, X } from 'lucide-react';
+import { AccountWorkspaceView } from './components/AccountWorkspaceView';
+import { AuthModal } from './components/AuthModal';
 import { ReplacementsStudioView } from './components/ReplacementsStudioView';
 import { Step1AnalyzerView } from './components/Step1AnalyzerView';
 import { Step2BackupHunterView } from './components/Step2BackupHunterView';
 import { ActiveView, TopBar } from './components/TopBar';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { useAuth } from './firebase/authContext';
+import {
+  AuditHistoryEventData,
+  CloudSavedAnalysisData,
+  createRecoverySession,
+  CreateRecoverySessionInput,
+  deleteAuditHistoryEvent,
+  deleteCloudBatchPreset,
+  deleteRecoverySession,
+  deleteSavedAnalysis,
+  ensureUserProfile,
+  hydrateCloudAnalysisToRecords,
+  listAuditHistory,
+  listCloudBatchPresets,
+  listRecoverySessions,
+  listSavedAnalyses,
+  logAuditHistoryEvent,
+  LogAuditHistoryInput,
+  RecoverySessionData,
+  RecoverySessionDisk,
+  saveAnalysisToCloud,
+  saveCloudBatchPreset,
+  updateRecoverySession,
+  UpdateRecoverySessionPatch,
+  updateUserProfileStats,
+  updateUserThemePreference,
+  UserProfileData,
+} from './firebase/userWorkspaceStore';
 import { parseImportedAnalysisFile } from './engine/analysisArchive';
+import {
+  buildBatchPresetJson,
+  deleteBatchPreset,
+  listSavedBatchPresets,
+  parseBatchPresetJson,
+  saveBatchPreset,
+  SavedBackupBatchFolder,
+  SavedBackupBatchPreset,
+} from './engine/batchPresetStore';
 import { buildProblemListText, triggerTextDownload } from './engine/csvExport';
 import { createSyntheticDemoDisks } from './engine/demoGenerator';
 import { analyzePhotoFile } from './engine/forensicAnalyzer';
 import { composeDisplayFolderPath } from './engine/format';
 import {
   BrowserFileListAdapter,
+  ensureReadPermission,
   isSameDirectoryAdapter,
+  NativeDirectoryAdapter,
   pickNativeDirectory,
   supportsDirectoryPicker,
   VirtualDirectoryAdapter,
@@ -135,6 +176,8 @@ export default function App() {
     }
     return 'dark';
   });
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   const [activeView, setActiveView] = useState<ActiveView>('analizar');
   const [config, setConfig] = useState<ScanConfig>(DEFAULT_CONFIG);
@@ -171,10 +214,11 @@ export default function App() {
     currentName: string;
   } | null>(null);
 
-  // Step 2 sequential batch folder queue
+  // Step 2 sequential batch folder queue & saved batch presets (IndexedDB + JSON)
   const [backupQueue, setBackupQueue] = useState<BackupBatchQueueItem[]>([]);
   const backupQueueRef = useRef<BackupBatchQueueItem[]>([]);
   backupQueueRef.current = backupQueue;
+  const [savedBatchPresets, setSavedBatchPresets] = useState<SavedBackupBatchPreset[]>([]);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const isBatchRunningRef = useRef(false);
   const batchCancelRef = useRef(false);
@@ -190,6 +234,64 @@ export default function App() {
   primaryRootPathRef.current = primaryRootPath;
   const configRef = useRef(config);
   configRef.current = config;
+
+  // Firebase Auth & per-user cloud workspace state
+  const { user, authReady, isVerified, signOutUser } = useAuth();
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
+  const userProfileRef = useRef<UserProfileData | null>(null);
+  userProfileRef.current = userProfile;
+  const [recoverySessions, setRecoverySessions] = useState<RecoverySessionData[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+  activeSessionIdRef.current = activeSessionId;
+  const [savedAnalyses, setSavedAnalyses] = useState<CloudSavedAnalysisData[]>([]);
+  const [auditHistory, setAuditHistory] = useState<AuditHistoryEventData[]>([]);
+  const [isLoadingCloudWorkspace, setIsLoadingCloudWorkspace] = useState(false);
+
+  const loadCloudWorkspace = useCallback(async () => {
+    if (!authReady) return;
+    if (!user) {
+      setUserProfile(null);
+      setRecoverySessions([]);
+      setActiveSessionId(null);
+      setSavedAnalyses([]);
+      setAuditHistory([]);
+      const localPresets = await listSavedBatchPresets();
+      setSavedBatchPresets(localPresets);
+      return;
+    }
+
+    setIsLoadingCloudWorkspace(true);
+    try {
+      const profile = await ensureUserProfile(user, themeRef.current);
+      setUserProfile(profile);
+      if (profile) {
+        const [sessions, cloudPresets, analyses, history] = await Promise.all([
+          listRecoverySessions(user.uid),
+          listCloudBatchPresets(user.uid),
+          listSavedAnalyses(user.uid),
+          listAuditHistory(user.uid),
+        ]);
+        setRecoverySessions(sessions);
+        setSavedBatchPresets(cloudPresets);
+        setSavedAnalyses(analyses);
+        setAuditHistory(history);
+      } else {
+        // Signed in via email/password but not yet verified: keep local presets until verified
+        const localPresets = await listSavedBatchPresets();
+        setSavedBatchPresets(localPresets);
+      }
+    } catch (err) {
+      console.error('Error loading user workspace:', err);
+    } finally {
+      setIsLoadingCloudWorkspace(false);
+    }
+  }, [authReady, user]);
+
+  useEffect(() => {
+    void loadCloudWorkspace();
+  }, [loadCloudWorkspace, isVerified]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -209,6 +311,41 @@ export default function App() {
       }, tone === 'alert' ? 6000 : 4200);
     },
     []
+  );
+
+  const recordCloudActivity = useCallback(
+    async (
+      event: LogAuditHistoryInput,
+      statDelta?: { audits?: number; replacements?: number }
+    ) => {
+      if (!user || !isVerified) return;
+      try {
+        if (!userProfileRef.current) {
+          const ensured = await ensureUserProfile(user, themeRef.current);
+          setUserProfile(ensured);
+          userProfileRef.current = ensured;
+        }
+        if (!userProfileRef.current) return;
+
+        const logged = await logAuditHistoryEvent(user.uid, event);
+        setAuditHistory((prev) => [logged, ...prev].slice(0, 100));
+
+        if (statDelta && ((statDelta.audits ?? 0) > 0 || (statDelta.replacements ?? 0) > 0)) {
+          const nextAudits = userProfileRef.current.totalAudits + (statDelta.audits ?? 0);
+          const nextReplacements =
+            userProfileRef.current.totalReplacements + (statDelta.replacements ?? 0);
+          await updateUserProfileStats(user.uid, nextAudits, nextReplacements);
+          setUserProfile((prev) =>
+            prev
+              ? { ...prev, totalAudits: nextAudits, totalReplacements: nextReplacements }
+              : prev
+          );
+        }
+      } catch (err) {
+        console.error('Could not record cloud activity:', err);
+      }
+    },
+    [isVerified, user]
   );
 
   const problemPhotos = useMemo(
@@ -414,6 +551,76 @@ export default function App() {
             ? `Análisis finalizado: ${problems.length} ficheros con problemas encontrados.`
             : `Análisis finalizado: las ${healthy} fotos están sanas.`
         );
+
+        // Persist audit event, saved analysis snapshot, and active recovery session counters
+        if (user && isVerified) {
+          void recordCloudActivity(
+            {
+              eventType: 'step1_scan',
+              title: `Auditoría de "${adapter.label}"`,
+              summary:
+                problems.length > 0
+                  ? `${files.length} fotos revisadas · ${damaged} dañadas, ${suspect} sospechosas, ${healthy} sanas.`
+                  : `${files.length} fotos revisadas · todas sanas.`,
+              folderLabel: adapter.label,
+              folderPath: composeDisplayFolderPath(effectiveRootPath, adapter.label),
+              filesCount: files.length,
+              problemsCount: problems.length,
+            },
+            { audits: 1 }
+          );
+
+          if (problems.length > 0) {
+            void saveAnalysisToCloud(user.uid, adapter.label, effectiveRootPath, results)
+              .then((saved) => {
+                setSavedAnalyses((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+              })
+              .catch((err) => console.error('Auto-save analysis failed:', err));
+          }
+
+          const currentSessId = activeSessionIdRef.current;
+          if (currentSessId) {
+            const existingSess = recoverySessions.find((s) => s.id === currentSessId);
+            if (existingSess) {
+              const nextPrimary = {
+                label: adapter.label,
+                rootPath: effectiveRootPath,
+                kind:
+                  adapter.kind === 'native'
+                    ? ('native' as const)
+                    : ('browser_input' as const),
+                handle:
+                  adapter instanceof NativeDirectoryAdapter
+                    ? adapter.getRootHandle()
+                    : undefined,
+              };
+              void updateRecoverySession(user.uid, currentSessId, {
+                primaryDisk: nextPrimary,
+                recoveryDisks: existingSess.recoveryDisks,
+                lastAnalyzedCount: files.length,
+                lastProblemCount: problems.length,
+                lastReplacedCount: existingSess.lastReplacedCount,
+              })
+                .then(() => {
+                  setRecoverySessions((prev) =>
+                    prev.map((s) =>
+                      s.id === currentSessId
+                        ? {
+                            ...s,
+                            primaryDisk: nextPrimary,
+                            lastAnalyzedCount: files.length,
+                            lastProblemCount: problems.length,
+                            updatedAtIso: new Date().toISOString(),
+                            updatedAtMs: Date.now(),
+                          }
+                        : s
+                    )
+                  );
+                })
+                .catch((err) => console.error('Session counter sync failed:', err));
+            }
+          }
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           setStep1Progress((p) => ({
@@ -428,7 +635,7 @@ export default function App() {
         setStep1Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
       }
     },
-    [primaryLabel, showToast]
+    [isVerified, primaryLabel, recordCloudActivity, recoverySessions, showToast, user]
   );
 
   // Step 2: Scan a secondary disk/folder and emit REAL-TIME alerts for healthy replacements
@@ -680,6 +887,21 @@ export default function App() {
           );
         }
 
+        if (!options?.suppressEmptyToast) {
+          void recordCloudActivity({
+            eventType: 'step2_scan',
+            title: `Búsqueda en "${effectiveLabel}"`,
+            summary:
+              matchesFoundLive > 0
+                ? `${files.length} archivos escaneados · ${matchesFoundLive} repuestos sanos encontrados.`
+                : `${files.length} archivos escaneados sin nuevos repuestos.`,
+            folderLabel: effectiveLabel,
+            folderPath: backupRootPaths[effectiveLabel] ?? '',
+            filesCount: files.length,
+            matchesCount: matchesFoundLive,
+          });
+        }
+
         return {
           status: 'done',
           filesScanned: files.length,
@@ -700,7 +922,15 @@ export default function App() {
         return { status: 'error', filesScanned: 0, matchesFound: 0, note: msg };
       }
     },
-    [problemPhotos, primaryAdapter, primaryLabel, primaryPhotos, showToast]
+    [
+      backupRootPaths,
+      problemPhotos,
+      primaryAdapter,
+      primaryLabel,
+      primaryPhotos,
+      recordCloudActivity,
+      showToast,
+    ]
   );
 
   // Queue helper: deduplicates exact OS directory handles and disambiguates colliding leaf folder names
@@ -807,6 +1037,19 @@ export default function App() {
         const nextItem = backupQueueRef.current.find((item) => item.status === 'queued');
         if (!nextItem) break;
 
+        if (!nextItem.adapter) {
+          setBackupQueue((prev) => {
+            const next = prev.map((it) =>
+              it.id === nextItem.id
+                ? { ...it, status: 'skipped' as const, note: 'Requiere reconectar carpeta' }
+                : it
+            );
+            backupQueueRef.current = next;
+            return next;
+          });
+          continue;
+        }
+
         setBackupQueue((prev) => {
           const next = prev.map((it) =>
             it.id === nextItem.id ? { ...it, status: 'scanning' as const, note: undefined } : it
@@ -866,12 +1109,22 @@ export default function App() {
             ? `Lote completado: ${foldersProcessed} ${foldersProcessed === 1 ? 'carpeta analizada' : 'carpetas analizadas'} · ${totalBatchMatches} ${totalBatchMatches === 1 ? 'repuesto sano encontrado' : 'repuestos sanos encontrados'}.`
             : `Lote completado: ${foldersProcessed} ${foldersProcessed === 1 ? 'carpeta analizada' : 'carpetas analizadas'} sin nuevos repuestos sanos.`
         );
+        void recordCloudActivity({
+          eventType: 'step2_scan',
+          title: `Búsqueda por lotes (${foldersProcessed} ${foldersProcessed === 1 ? 'carpeta' : 'carpetas'})`,
+          summary:
+            totalBatchMatches > 0
+              ? `${foldersProcessed} carpetas procesadas en secuencia · ${totalBatchMatches} repuestos sanos encontrados.`
+              : `${foldersProcessed} carpetas procesadas sin nuevos repuestos.`,
+          folderLabel: backupQueueRef.current.map((i) => i.label).join(', ').slice(0, 180),
+          matchesCount: totalBatchMatches,
+        });
       }
     } finally {
       isBatchRunningRef.current = false;
       setIsBatchRunning(false);
     }
-  }, [problemPhotos.length, runBackupScan, showToast]);
+  }, [problemPhotos.length, recordCloudActivity, runBackupScan, showToast]);
 
   const handleRescanAllBackups = useCallback(() => {
     if (isBatchRunningRef.current) return;
@@ -898,6 +1151,280 @@ export default function App() {
     batchCancelRef.current = true;
     abortStep2Ref.current?.abort();
   }, []);
+
+  const handleSaveBatchPreset = useCallback(
+    async (presetName: string) => {
+      const folders: SavedBackupBatchFolder[] = [];
+      const seenLabels = new Set<string>();
+
+      if (backupQueueRef.current.length > 0) {
+        for (const item of backupQueueRef.current) {
+          if (seenLabels.has(item.label)) continue;
+          seenLabels.add(item.label);
+          const nativeHandle =
+            item.adapter instanceof NativeDirectoryAdapter
+              ? item.adapter.getRootHandle()
+              : undefined;
+          folders.push({
+            label: item.label,
+            rootPath: item.rootPath ?? backupRootPaths[item.label] ?? '',
+            kind: item.adapter?.kind === 'native' || nativeHandle ? 'native' : 'browser_input',
+            handle: nativeHandle,
+          });
+        }
+      } else {
+        for (const lbl of scannedBackupLabels) {
+          if (seenLabels.has(lbl)) continue;
+          seenLabels.add(lbl);
+          const adapter = backupAdaptersByLabel[lbl];
+          const nativeHandle =
+            adapter instanceof NativeDirectoryAdapter ? adapter.getRootHandle() : undefined;
+          folders.push({
+            label: lbl,
+            rootPath: backupRootPaths[lbl] ?? '',
+            kind: adapter?.kind === 'native' || nativeHandle ? 'native' : 'browser_input',
+            handle: nativeHandle,
+          });
+        }
+      }
+
+      if (folders.length === 0) {
+        showToast('Añade al menos una carpeta al lote antes de guardarlo.', 'error');
+        return;
+      }
+
+      try {
+        const saved =
+          user && isVerified
+            ? await saveCloudBatchPreset(user.uid, presetName, folders)
+            : await saveBatchPreset(presetName, folders);
+        setSavedBatchPresets((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+        const withHandles = folders.filter((f) => Boolean(f.handle)).length;
+        showToast(
+          withHandles === folders.length
+            ? `Lote "${saved.name}" guardado${user && isVerified ? ' en tu cuenta' : ''} (${folders.length} ${folders.length === 1 ? 'carpeta' : 'carpetas'} con acceso directo recordado).`
+            : `Lote "${saved.name}" guardado${user && isVerified ? ' en tu cuenta' : ''} (${folders.length} ${folders.length === 1 ? 'carpeta' : 'carpetas'}).`
+        );
+        if (user && isVerified) {
+          void recordCloudActivity({
+            eventType: 'preset_saved',
+            title: `Lote guardado: "${saved.name}"`,
+            summary: `${folders.length} ${folders.length === 1 ? 'carpeta' : 'carpetas'}: ${folders.map((f) => f.label).join(', ')}`,
+            folderLabel: saved.name,
+            filesCount: folders.length,
+          });
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo guardar el lote de carpetas.',
+          'error'
+        );
+      }
+    },
+    [
+      backupAdaptersByLabel,
+      backupRootPaths,
+      isVerified,
+      recordCloudActivity,
+      scannedBackupLabels,
+      showToast,
+      user,
+    ]
+  );
+
+  const handleLoadBatchPreset = useCallback(
+    async (presetId: string) => {
+      if (isBatchRunningRef.current) return;
+      const preset = savedBatchPresets.find((p) => p.id === presetId);
+      if (!preset) return;
+
+      const restoredItems: BackupBatchQueueItem[] = [];
+      const nextRootPaths: Record<string, string> = {};
+      let readyCount = 0;
+      let reconnectCount = 0;
+
+      for (const folder of preset.folders) {
+        let adapter: DirectoryAdapter | null = null;
+        let needsReconnect = false;
+
+        if (folder.handle) {
+          const granted = await ensureReadPermission(folder.handle);
+          if (granted) {
+            adapter = new NativeDirectoryAdapter(folder.handle);
+            readyCount++;
+          } else {
+            needsReconnect = true;
+            reconnectCount++;
+          }
+        } else {
+          const liveExisting = backupAdaptersByLabel[folder.label];
+          if (liveExisting) {
+            adapter = liveExisting;
+            readyCount++;
+          } else {
+            needsReconnect = true;
+            reconnectCount++;
+          }
+        }
+
+        if (folder.rootPath) {
+          nextRootPaths[folder.label] = folder.rootPath;
+        }
+
+        restoredItems.push({
+          id: `loaded_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          label: folder.label,
+          adapter,
+          status: 'queued',
+          filesScanned: 0,
+          matchesFound: 0,
+          rootPath: folder.rootPath,
+          needsReconnect,
+          note: needsReconnect ? 'Pulsa Reconectar para volver a darle acceso' : undefined,
+        });
+      }
+
+      if (Object.keys(nextRootPaths).length > 0) {
+        setBackupRootPaths((prev) => ({ ...prev, ...nextRootPaths }));
+      }
+      backupQueueRef.current = restoredItems;
+      setBackupQueue(restoredItems);
+
+      if (reconnectCount === 0) {
+        showToast(
+          `Lote "${preset.name}" cargado (${readyCount} ${readyCount === 1 ? 'carpeta lista' : 'carpetas listas'}). Pulsa «Iniciar lote» para buscar.`
+        );
+      } else if (readyCount > 0) {
+        showToast(
+          `Lote "${preset.name}" cargado: ${readyCount} listas y ${reconnectCount} pendientes de reconectar.`
+        );
+      } else {
+        showToast(
+          `Lote "${preset.name}" cargado (${reconnectCount} ${reconnectCount === 1 ? 'carpeta requiere' : 'carpetas requieren'} pulsar Reconectar por seguridad del navegador).`
+        );
+      }
+    },
+    [backupAdaptersByLabel, savedBatchPresets, showToast]
+  );
+
+  const handleReconnectBatchItem = useCallback(
+    async (itemId: string, files?: FileList) => {
+      try {
+        const adapter: DirectoryAdapter = files
+          ? new BrowserFileListAdapter(files)
+          : await pickNativeDirectory('photoaudit-backup-reconnect-dir');
+
+        setBackupQueue((prev) => {
+          const next = prev.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  adapter,
+                  status: 'queued' as const,
+                  needsReconnect: false,
+                  note: undefined,
+                }
+              : it
+          );
+          backupQueueRef.current = next;
+          return next;
+        });
+
+        const matched = backupQueueRef.current.find((i) => i.id === itemId);
+        showToast(`Carpeta "${matched?.label ?? adapter.label}" reconectada y lista en la cola.`);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo reconectar la carpeta.',
+          'error'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleDeleteBatchPreset = useCallback(
+    async (presetId: string) => {
+      const target = savedBatchPresets.find((p) => p.id === presetId);
+      if (user && isVerified) {
+        await deleteCloudBatchPreset(user.uid, presetId);
+      } else {
+        await deleteBatchPreset(presetId);
+      }
+      setSavedBatchPresets((prev) => prev.filter((p) => p.id !== presetId));
+      showToast(target ? `Lote "${target.name}" eliminado.` : 'Lote eliminado.');
+    },
+    [isVerified, savedBatchPresets, showToast, user]
+  );
+
+  const handleExportBatchPreset = useCallback(
+    (presetId: string) => {
+      const preset = savedBatchPresets.find((p) => p.id === presetId);
+      if (!preset) return;
+      const stamp = new Date().toISOString().slice(0, 10);
+      const safeName =
+        preset.name
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40) || 'lote';
+      triggerTextDownload(
+        buildBatchPresetJson(preset),
+        `lote_carpetas_${safeName}_${stamp}.json`,
+        'application/json;charset=utf-8;'
+      );
+      showToast(`Lote "${preset.name}" exportado como .json.`);
+    },
+    [savedBatchPresets, showToast]
+  );
+
+  const handleImportBatchPresetFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const parsed = parseBatchPresetJson(text, file.name);
+        const saved =
+          user && isVerified
+            ? await saveCloudBatchPreset(user.uid, parsed.name, parsed.folders, parsed.id)
+            : await saveBatchPreset(parsed.name, parsed.folders, parsed.id);
+        setSavedBatchPresets((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+
+        // Load directly into the batch queue ready for quick reconnect
+        const nextRootPaths: Record<string, string> = {};
+        const restoredItems: BackupBatchQueueItem[] = saved.folders.map((folder) => {
+          const liveExisting = backupAdaptersByLabel[folder.label] ?? null;
+          if (folder.rootPath) nextRootPaths[folder.label] = folder.rootPath;
+          return {
+            id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            label: folder.label,
+            adapter: liveExisting,
+            status: 'queued',
+            filesScanned: 0,
+            matchesFound: 0,
+            rootPath: folder.rootPath,
+            needsReconnect: !liveExisting,
+            note: liveExisting ? undefined : 'Pulsa Reconectar para darle acceso',
+          };
+        });
+
+        if (Object.keys(nextRootPaths).length > 0) {
+          setBackupRootPaths((prev) => ({ ...prev, ...nextRootPaths }));
+        }
+        backupQueueRef.current = restoredItems;
+        setBackupQueue(restoredItems);
+        showToast(
+          `Lote "${saved.name}" importado (${saved.folders.length} ${saved.folders.length === 1 ? 'carpeta' : 'carpetas'}).`
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo importar el archivo de lote.';
+        setStep2Error(msg);
+        showToast(msg, 'error');
+      }
+    },
+    [backupAdaptersByLabel, isVerified, showToast, user]
+  );
 
   const handleSelectUniversalPrimary = useCallback(
     (files: FileList) => {
@@ -1060,6 +1587,38 @@ export default function App() {
             ? `Sustituida automáticamente "${match.problemPhoto.name}" (respaldo en _cuarentena/).`
             : `Sustituida automáticamente "${match.problemPhoto.name}" en su carpeta.`
         );
+        void recordCloudActivity(
+          {
+            eventType: 'replacement_applied',
+            title: `Foto sustituida: ${match.problemPhoto.name}`,
+            summary: `Repuesto sano copiado desde "${match.backupSourceLabel}"${keepQuarantineBackup ? ' (copia original en _cuarentena/).' : '.'}`,
+            folderLabel: primaryLabel ?? match.problemPhoto.sourceLabel,
+            folderPath: match.problemPhoto.relativePath,
+            replacedCount: 1,
+          },
+          { replacements: 1 }
+        );
+        if (user && isVerified && activeSessionIdRef.current) {
+          const currSess = recoverySessions.find((s) => s.id === activeSessionIdRef.current);
+          if (currSess) {
+            const nextRep = currSess.lastReplacedCount + 1;
+            void updateRecoverySession(user.uid, currSess.id, {
+              primaryDisk: currSess.primaryDisk,
+              recoveryDisks: currSess.recoveryDisks,
+              lastAnalyzedCount: currSess.lastAnalyzedCount,
+              lastProblemCount: currSess.lastProblemCount,
+              lastReplacedCount: nextRep,
+            })
+              .then(() => {
+                setRecoverySessions((prev) =>
+                  prev.map((s) =>
+                    s.id === currSess.id ? { ...s, lastReplacedCount: nextRep } : s
+                  )
+                );
+              })
+              .catch(() => {});
+          }
+        }
         return true;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return false;
@@ -1072,7 +1631,16 @@ export default function App() {
         setBusyMatchId(null);
       }
     },
-    [primaryAdapter, backupAdaptersByLabel, showToast]
+    [
+      backupAdaptersByLabel,
+      isVerified,
+      primaryAdapter,
+      primaryLabel,
+      recordCloudActivity,
+      recoverySessions,
+      showToast,
+      user,
+    ]
   );
 
   const handleReplaceBatchOnDisk = useCallback(
@@ -1163,20 +1731,80 @@ export default function App() {
           'error'
         );
       }
+
+      if (succeeded > 0) {
+        void recordCloudActivity(
+          {
+            eventType: 'replacement_applied',
+            title: `Sustitución en lote (${succeeded} ${succeeded === 1 ? 'foto' : 'fotos'})`,
+            summary:
+              failed > 0
+                ? `${succeeded} fotos sustituidas en disco · ${failed} con error.`
+                : `${succeeded} fotos dañadas sustituidas por copias sanas.`,
+            folderLabel: primaryLabel ?? '',
+            replacedCount: succeeded,
+          },
+          { replacements: succeeded }
+        );
+        if (user && isVerified && activeSessionIdRef.current) {
+          const currSess = recoverySessions.find((s) => s.id === activeSessionIdRef.current);
+          if (currSess) {
+            const nextRep = currSess.lastReplacedCount + succeeded;
+            void updateRecoverySession(user.uid, currSess.id, {
+              primaryDisk: currSess.primaryDisk,
+              recoveryDisks: currSess.recoveryDisks,
+              lastAnalyzedCount: currSess.lastAnalyzedCount,
+              lastProblemCount: currSess.lastProblemCount,
+              lastReplacedCount: nextRep,
+            })
+              .then(() => {
+                setRecoverySessions((prev) =>
+                  prev.map((s) =>
+                    s.id === currSess.id ? { ...s, lastReplacedCount: nextRep } : s
+                  )
+                );
+              })
+              .catch(() => {});
+          }
+        }
+      }
     },
-    [primaryAdapter, backupAdaptersByLabel, showToast]
+    [
+      backupAdaptersByLabel,
+      isVerified,
+      primaryAdapter,
+      primaryLabel,
+      recordCloudActivity,
+      recoverySessions,
+      showToast,
+      user,
+    ]
   );
 
   const handleMarkReplacedManually = useCallback(
     (id: string, note: string) => {
+      const target = replacements.find((r) => r.id === id);
       setReplacements((prev) =>
         prev.map((m) =>
           m.id === id ? { ...m, status: 'replaced_on_disk', actionNote: note } : m
         )
       );
       showToast('Foto marcada como sustituida.');
+      if (target) {
+        void recordCloudActivity(
+          {
+            eventType: 'replacement_applied',
+            title: `Marcada sustituida: ${target.problemPhoto.name}`,
+            summary: note,
+            folderLabel: primaryLabel ?? target.problemPhoto.sourceLabel,
+            folderPath: target.problemPhoto.relativePath,
+            replacedCount: 1,
+          },
+          { replacements: 1 }
+        );
+      }
     },
-    [showToast]
+    [primaryLabel, recordCloudActivity, replacements, showToast]
   );
 
   const handleConnectWritablePrimary = useCallback(async () => {
@@ -1297,6 +1925,14 @@ export default function App() {
             ? `Análisis importado (${count} ${count === 1 ? 'foto' : 'fotos'} con problemas de "${imported.primaryLabel}") con huellas completas. Ya puedes ir directo al Paso 2.`
             : `CSV importado (${count} ${count === 1 ? 'foto' : 'fotos'} con problemas de "${imported.primaryLabel}"). Este CSV antiguo no incluye huellas de píxeles; buscará por SHA-256, tamaño exacto y nombre.`
         );
+        void recordCloudActivity({
+          eventType: 'analysis_imported',
+          title: `Análisis importado: "${imported.primaryLabel}"`,
+          summary: `${count} fotos con errores cargadas desde archivo .${imported.sourceFormat}.`,
+          folderLabel: imported.primaryLabel,
+          folderPath: imported.primaryRootPath,
+          problemsCount: count,
+        });
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'No se pudo importar el archivo de análisis.';
@@ -1304,7 +1940,375 @@ export default function App() {
         showToast(msg, 'error');
       }
     },
-    [showToast]
+    [recordCloudActivity, showToast]
+  );
+
+  // -------------------------------------------------------------------------
+  // Per-user Recovery Sessions, Saved Analyses & History handlers
+  // -------------------------------------------------------------------------
+  const collectCurrentRecoveryDisks = useCallback((): RecoverySessionDisk[] => {
+    const disks: RecoverySessionDisk[] = [];
+    const seen = new Set<string>();
+    if (backupQueueRef.current.length > 0) {
+      for (const item of backupQueueRef.current) {
+        if (seen.has(item.label)) continue;
+        seen.add(item.label);
+        const handle =
+          item.adapter instanceof NativeDirectoryAdapter
+            ? item.adapter.getRootHandle()
+            : undefined;
+        disks.push({
+          label: item.label,
+          rootPath: item.rootPath ?? backupRootPaths[item.label] ?? '',
+          kind: item.adapter?.kind === 'native' || handle ? 'native' : 'browser_input',
+          handle,
+        });
+      }
+    } else {
+      for (const lbl of scannedBackupLabels) {
+        if (seen.has(lbl)) continue;
+        seen.add(lbl);
+        const adapter = backupAdaptersByLabel[lbl];
+        const handle =
+          adapter instanceof NativeDirectoryAdapter ? adapter.getRootHandle() : undefined;
+        disks.push({
+          label: lbl,
+          rootPath: backupRootPaths[lbl] ?? '',
+          kind: adapter?.kind === 'native' || handle ? 'native' : 'browser_input',
+          handle,
+        });
+      }
+    }
+    return disks;
+  }, [backupAdaptersByLabel, backupRootPaths, scannedBackupLabels]);
+
+  const handleCreateRecoverySession = useCallback(
+    async (input: CreateRecoverySessionInput) => {
+      if (!user || !isVerified) {
+        showToast('Inicia sesión y verifica tu correo para guardar sesiones.', 'error');
+        return;
+      }
+      try {
+        if (!userProfileRef.current) {
+          const ensured = await ensureUserProfile(user, theme);
+          setUserProfile(ensured);
+          userProfileRef.current = ensured;
+        }
+        const created = await createRecoverySession(user.uid, input);
+        setRecoverySessions((prev) => [created, ...prev]);
+        setActiveSessionId(created.id);
+        showToast(`Sesión de recuperación "${created.name}" creada.`);
+        void recordCloudActivity({
+          eventType: 'session_saved',
+          title: `Sesión creada: "${created.name}"`,
+          summary: `Disco principal: ${created.primaryDisk.label || 'sin definir'} · ${created.recoveryDiskCount} ${created.recoveryDiskCount === 1 ? 'disco' : 'discos'} de recuperación.`,
+          folderLabel: created.primaryDisk.label || created.name,
+          folderPath: created.primaryDisk.rootPath,
+        });
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo crear la sesión de recuperación.',
+          'error'
+        );
+      }
+    },
+    [isVerified, recordCloudActivity, showToast, theme, user]
+  );
+
+  const handleUpdateRecoverySession = useCallback(
+    async (sessionId: string, patch: UpdateRecoverySessionPatch) => {
+      if (!user || !isVerified) return;
+      try {
+        await updateRecoverySession(user.uid, sessionId, patch);
+        setRecoverySessions((prev) =>
+          prev
+            .map((s) =>
+              s.id === sessionId
+                ? {
+                    ...s,
+                    name: patch.name !== undefined ? patch.name : s.name,
+                    notes: patch.notes !== undefined ? patch.notes : s.notes,
+                    primaryDisk:
+                      patch.primaryDisk !== undefined ? patch.primaryDisk : s.primaryDisk,
+                    recoveryDisks:
+                      patch.recoveryDisks !== undefined ? patch.recoveryDisks : s.recoveryDisks,
+                    recoveryDiskCount:
+                      patch.recoveryDisks !== undefined
+                        ? patch.recoveryDisks.length
+                        : s.recoveryDiskCount,
+                    lastAnalyzedCount:
+                      patch.lastAnalyzedCount !== undefined
+                        ? patch.lastAnalyzedCount
+                        : s.lastAnalyzedCount,
+                    lastProblemCount:
+                      patch.lastProblemCount !== undefined
+                        ? patch.lastProblemCount
+                        : s.lastProblemCount,
+                    lastReplacedCount:
+                      patch.lastReplacedCount !== undefined
+                        ? patch.lastReplacedCount
+                        : s.lastReplacedCount,
+                    updatedAtIso: new Date().toISOString(),
+                    updatedAtMs: Date.now(),
+                  }
+                : s
+            )
+            .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+        );
+        showToast(
+          patch.name && Object.keys(patch).length === 1
+            ? `Sesión renombrada a "${patch.name}".`
+            : 'Sesión de recuperación actualizada.'
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo actualizar la sesión.',
+          'error'
+        );
+      }
+    },
+    [isVerified, showToast, user]
+  );
+
+  const handleDeleteRecoverySession = useCallback(
+    async (sessionId: string) => {
+      if (!user || !isVerified) return;
+      const target = recoverySessions.find((s) => s.id === sessionId);
+      try {
+        await deleteRecoverySession(user.uid, sessionId);
+        setRecoverySessions((prev) => prev.filter((s) => s.id !== sessionId));
+        setActiveSessionId((curr) => (curr === sessionId ? null : curr));
+        showToast(target ? `Sesión "${target.name}" borrada.` : 'Sesión borrada.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'No se pudo borrar la sesión.', 'error');
+      }
+    },
+    [isVerified, recoverySessions, showToast, user]
+  );
+
+  const handleActivateRecoverySession = useCallback(
+    async (sessionId: string, jumpToStep: 'analizar' | 'buscar') => {
+      const sess = recoverySessions.find((s) => s.id === sessionId);
+      if (!sess) return;
+
+      setActiveSessionId(sess.id);
+
+      // Restore primary disk metadata + native handle if cached on this browser
+      if (sess.primaryDisk.label) {
+        setPrimaryLabel(sess.primaryDisk.label);
+        setPrimaryRootPath(sess.primaryDisk.rootPath);
+        if (sess.primaryDisk.handle) {
+          const granted = await ensureReadPermission(sess.primaryDisk.handle);
+          if (granted) {
+            setPrimaryAdapter(new NativeDirectoryAdapter(sess.primaryDisk.handle));
+          } else {
+            setPrimaryAdapter(null);
+          }
+        } else {
+          setPrimaryAdapter(null);
+        }
+      }
+
+      // Restore all recovery disks into Step 2 batch queue
+      const nextRootPaths: Record<string, string> = {};
+      const restoredQueue: BackupBatchQueueItem[] = [];
+      let readyCount = 0;
+
+      for (const disk of sess.recoveryDisks) {
+        let adapter: DirectoryAdapter | null = null;
+        let needsReconnect = false;
+        if (disk.handle) {
+          const granted = await ensureReadPermission(disk.handle);
+          if (granted) {
+            adapter = new NativeDirectoryAdapter(disk.handle);
+            readyCount++;
+          } else {
+            needsReconnect = true;
+          }
+        } else if (backupAdaptersByLabel[disk.label]) {
+          adapter = backupAdaptersByLabel[disk.label];
+          readyCount++;
+        } else {
+          needsReconnect = true;
+        }
+        if (disk.rootPath) nextRootPaths[disk.label] = disk.rootPath;
+        restoredQueue.push({
+          id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          label: disk.label,
+          adapter,
+          status: 'queued',
+          filesScanned: 0,
+          matchesFound: 0,
+          rootPath: disk.rootPath,
+          needsReconnect,
+          note: needsReconnect ? 'Pulsa Reconectar para volver a darle acceso' : undefined,
+        });
+      }
+
+      if (Object.keys(nextRootPaths).length > 0) {
+        setBackupRootPaths((prev) => ({ ...prev, ...nextRootPaths }));
+      }
+      backupQueueRef.current = restoredQueue;
+      setBackupQueue(restoredQueue);
+      setActiveView(jumpToStep);
+
+      showToast(
+        restoredQueue.length > 0
+          ? `Sesión "${sess.name}" activada (${readyCount}/${restoredQueue.length} discos de recuperación con acceso directo).`
+          : `Sesión "${sess.name}" activada.`
+      );
+    },
+    [backupAdaptersByLabel, recoverySessions, showToast]
+  );
+
+  const handleSyncActiveSessionFromWorkspace = useCallback(async () => {
+    if (!user || !isVerified || !activeSessionId) return;
+    const current = recoverySessions.find((s) => s.id === activeSessionId);
+    if (!current) return;
+
+    const currentDisks = collectCurrentRecoveryDisks();
+    const nextPrimary = primaryLabel
+      ? {
+          label: primaryLabel,
+          rootPath: primaryRootPath,
+          kind:
+            primaryAdapter?.kind === 'native'
+              ? ('native' as const)
+              : ('browser_input' as const),
+          handle:
+            primaryAdapter instanceof NativeDirectoryAdapter
+              ? primaryAdapter.getRootHandle()
+              : current.primaryDisk.handle,
+        }
+      : current.primaryDisk;
+
+    await handleUpdateRecoverySession(current.id, {
+      primaryDisk: nextPrimary,
+      recoveryDisks: currentDisks.length > 0 ? currentDisks : current.recoveryDisks,
+      lastAnalyzedCount: primaryPhotos.length > 0 ? primaryPhotos.length : current.lastAnalyzedCount,
+      lastProblemCount: problemPhotos.length > 0 ? problemPhotos.length : current.lastProblemCount,
+      lastReplacedCount: current.lastReplacedCount,
+    });
+  }, [
+    activeSessionId,
+    collectCurrentRecoveryDisks,
+    handleUpdateRecoverySession,
+    isVerified,
+    primaryAdapter,
+    primaryLabel,
+    primaryPhotos.length,
+    primaryRootPath,
+    problemPhotos.length,
+    recoverySessions,
+    user,
+  ]);
+
+  const handleSaveCurrentAnalysisToCloud = useCallback(async () => {
+    if (!user || !isVerified) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!primaryLabel || problemPhotos.length === 0) return;
+    try {
+      if (!userProfileRef.current) {
+        const ensured = await ensureUserProfile(user, theme);
+        setUserProfile(ensured);
+        userProfileRef.current = ensured;
+      }
+      const saved = await saveAnalysisToCloud(
+        user.uid,
+        primaryLabel,
+        primaryRootPath,
+        primaryPhotos
+      );
+      setSavedAnalyses((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+      showToast(
+        saved.truncatedCount > 0
+          ? `Análisis guardado en tu cuenta (${saved.problemItems.length} de ${saved.problemCount} fotos con errores; usa .json para el respaldo completo).`
+          : `Análisis de "${saved.primaryLabel}" guardado en tu cuenta personal.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo guardar el análisis en tu cuenta.',
+        'error'
+      );
+    }
+  }, [isVerified, primaryLabel, primaryPhotos, primaryRootPath, problemPhotos.length, showToast, theme, user]);
+
+  const handleLoadSavedAnalysis = useCallback(
+    (analysisId: string, jumpToStep2 = false) => {
+      const target = savedAnalyses.find((a) => a.id === analysisId);
+      if (!target) return;
+      const hydrated = hydrateCloudAnalysisToRecords(target);
+      if (hydrated.length === 0) {
+        showToast('Este análisis guardado no contiene fotos con errores.', 'alert');
+        return;
+      }
+      abortStep1Ref.current?.abort();
+      batchCancelRef.current = true;
+      abortStep2Ref.current?.abort();
+      setPrimaryAdapter(null);
+      setPrimaryLabel(target.primaryLabel);
+      setPrimaryRootPath(target.primaryRootPath);
+      setPrimaryPhotos(hydrated);
+      setStep1Progress({
+        ...IDLE_PROGRESS,
+        phase: 'done',
+        message: `Análisis cargado desde tu cuenta: "${target.primaryLabel}"`,
+        current: hydrated.length,
+        total: hydrated.length,
+        damagedCount: target.damagedCount,
+        suspectCount: target.suspectCount,
+      });
+      setReplacements([]);
+      setActiveMatchId(null);
+      saveProblemCatalog(target.primaryLabel, hydrated, target.primaryRootPath);
+      setActiveView(jumpToStep2 ? 'buscar' : 'analizar');
+      showToast(
+        `Análisis "${target.primaryLabel}" cargado (${hydrated.length} fotos con errores).`
+      );
+    },
+    [savedAnalyses, showToast]
+  );
+
+  const handleDeleteSavedAnalysis = useCallback(
+    async (analysisId: string) => {
+      if (!user || !isVerified) return;
+      await deleteSavedAnalysis(user.uid, analysisId);
+      setSavedAnalyses((prev) => prev.filter((a) => a.id !== analysisId));
+      showToast('Análisis eliminado de tu cuenta.');
+    },
+    [isVerified, showToast, user]
+  );
+
+  const handleDeleteHistoryEvent = useCallback(
+    async (eventId: string) => {
+      if (!user || !isVerified) return;
+      await deleteAuditHistoryEvent(user.uid, eventId);
+      setAuditHistory((prev) => prev.filter((e) => e.id !== eventId));
+    },
+    [isVerified, user]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    setActiveSessionId(null);
+    showToast('Sesión cerrada.');
+  }, [showToast, signOutUser]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      if (user && isVerified && userProfileRef.current) {
+        void updateUserThemePreference(user.uid, next).catch(() => {});
+      }
+      return next;
+    });
+  }, [isVerified, user]);
+
+  const activeSession = useMemo(
+    () => recoverySessions.find((s) => s.id === activeSessionId) ?? null,
+    [activeSessionId, recoverySessions]
   );
 
   const primaryDisplayPath = useMemo(
@@ -1328,6 +2332,11 @@ export default function App() {
         problemCount={problemPhotos.length}
         replacementsCount={activeReplacements.length}
         pendingReplacementsCount={pendingReplacementsCount}
+        sessionsCount={recoverySessions.length}
+        userEmail={user?.email ?? null}
+        userDisplayName={user?.displayName ?? userProfile?.displayName ?? null}
+        onOpenAuthModal={() => setAuthModalOpen(true)}
+        onSignOut={() => void handleSignOut()}
         onDownloadProblemList={handleQuickDownloadList}
         onLoadSimulation={() => void handleLoadSimulation()}
         isBusy={isAnyScanning}
@@ -1336,11 +2345,18 @@ export default function App() {
 
       <WorkspaceToolbar
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={handleToggleTheme}
         primaryDisplayPath={primaryDisplayPath}
         totalPrimary={primaryPhotos.length}
         problemCount={problemPhotos.length}
         replacementsCount={activeReplacements.length}
+        activeSessionName={activeSession?.name ?? null}
+        onJumpSessions={() => setActiveView('cuenta')}
+        onSyncActiveSession={
+          activeSession && isVerified
+            ? () => void handleSyncActiveSessionFromWorkspace()
+            : undefined
+        }
         onJumpReplacements={() => handleSelectView('repuestos')}
         onClearSession={handleClearSession}
         hasSessionData={Boolean(primaryLabel || primaryPhotos.length > 0)}
@@ -1368,6 +2384,8 @@ export default function App() {
             onLoadSimulation={() => void handleLoadSimulation()}
             onCancelScan={() => abortStep1Ref.current?.abort()}
             onGoToStep2={() => setActiveView('buscar')}
+            canSaveToAccount={Boolean(user && isVerified)}
+            onSaveAnalysisToAccount={() => void handleSaveCurrentAnalysisToCloud()}
             onToast={(m) => showToast(m)}
           />
         )}
@@ -1406,6 +2424,7 @@ export default function App() {
             }}
             hasSimulationBackup={hasSimBackup}
             backupQueue={backupQueue}
+            savedBatchPresets={savedBatchPresets}
             isBatchRunning={isBatchRunning}
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
             onSelectUniversalBackup={handleSelectUniversalBackup}
@@ -1415,6 +2434,12 @@ export default function App() {
             onRemoveQueuedBackup={handleRemoveQueuedBackup}
             onClearBackupQueue={handleClearBackupQueue}
             onStartBackupBatch={() => void handleStartBackupBatch()}
+            onSaveBatchPreset={(name) => void handleSaveBatchPreset(name)}
+            onLoadBatchPreset={(id) => void handleLoadBatchPreset(id)}
+            onReconnectBatchItem={(id, files) => void handleReconnectBatchItem(id, files)}
+            onDeleteBatchPreset={(id) => void handleDeleteBatchPreset(id)}
+            onExportBatchPreset={handleExportBatchPreset}
+            onImportBatchPresetFile={(file) => void handleImportBatchPresetFile(file)}
             onRescanBackup={handleRescanBackup}
             onRescanAllBackups={handleRescanAllBackups}
             onRunSimulationBackup={handleRunSimulationBackup}
@@ -1451,7 +2476,50 @@ export default function App() {
             onToast={(m) => showToast(m)}
           />
         )}
+
+        {activeView === 'cuenta' && (
+          <AccountWorkspaceView
+            profile={userProfile}
+            recoverySessions={recoverySessions}
+            activeSessionId={activeSessionId}
+            savedAnalyses={savedAnalyses}
+            auditHistory={auditHistory}
+            savedBatchPresets={savedBatchPresets}
+            isLoadingWorkspace={isLoadingCloudWorkspace}
+            currentPrimaryLabel={primaryLabel}
+            currentPrimaryRootPath={primaryRootPath}
+            currentPrimaryKind={
+              primaryLabel
+                ? primaryAdapter?.kind === 'native'
+                  ? 'native'
+                  : 'browser_input'
+                : 'none'
+            }
+            currentRecoveryDisks={collectCurrentRecoveryDisks()}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onCreateSession={handleCreateRecoverySession}
+            onUpdateSession={handleUpdateRecoverySession}
+            onDeleteSession={handleDeleteRecoverySession}
+            onActivateSession={handleActivateRecoverySession}
+            onSyncActiveSession={handleSyncActiveSessionFromWorkspace}
+            onLoadSavedAnalysis={handleLoadSavedAnalysis}
+            onDeleteSavedAnalysis={handleDeleteSavedAnalysis}
+            onLoadBatchPreset={async (presetId) => {
+              await handleLoadBatchPreset(presetId);
+              setActiveView('buscar');
+            }}
+            onDeleteHistoryEvent={handleDeleteHistoryEvent}
+            onRefreshWorkspace={loadCloudWorkspace}
+            onToast={showToast}
+          />
+        )}
       </main>
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={(msg) => showToast(msg)}
+      />
 
       {/* Live Toast / Real-time Replacement Alert */}
       {toast && (

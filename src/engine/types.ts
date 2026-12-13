@@ -180,10 +180,12 @@ export type BackupBatchStatus =
 export interface BackupBatchQueueItem {
   id: string;
   label: string;
-  adapter: DirectoryAdapter;
+  adapter: DirectoryAdapter | null;
   status: BackupBatchStatus;
   filesScanned: number;
   matchesFound: number;
+  rootPath?: string;
+  needsReconnect?: boolean;
   note?: string;
 }
 

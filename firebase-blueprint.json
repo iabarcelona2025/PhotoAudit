@@ -1,0 +1,401 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado y preferencias de cada usuario autenticado en PhotoAudit.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único de Firebase Auth del propietario."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Correo electrónico del usuario."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nombre visible del usuario."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "URL opcional del avatar del usuario."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "maxLength": 10,
+          "description": "Preferencia de tema visual."
+        },
+        "totalAudits": {
+          "type": "number",
+          "description": "Contador acumulado de auditorías completadas."
+        },
+        "totalReplacements": {
+          "type": "number",
+          "description": "Contador acumulado de fotos sustituidas."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación (servidor)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización (servidor)."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "theme",
+        "totalAudits",
+        "totalReplacements",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BatchPreset": {
+      "title": "BatchPreset",
+      "description": "Lote guardado de carpetas de respaldo del Paso 2 personalizado por usuario.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador del lote."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario del lote."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nombre asignado al lote de carpetas."
+        },
+        "folders": {
+          "type": "array",
+          "description": "Lista acotada (máximo 50) de descriptores de carpetas del lote."
+        },
+        "folderCount": {
+          "type": "number",
+          "description": "Número total de carpetas incluidas en el lote."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación (servidor)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización (servidor)."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "folders",
+        "folderCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedAnalysis": {
+      "title": "SavedAnalysis",
+      "description": "Snapshot de un análisis del Paso 1 con fotos con errores y sus huellas forenses (sin imágenes originales ni miniaturas base64).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador del análisis guardado."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario del análisis."
+        },
+        "primaryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "description": "Nombre de la carpeta principal analizada."
+        },
+        "primaryRootPath": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Ruta base informativa introducida por el usuario."
+        },
+        "totalAnalyzedCount": {
+          "type": "number",
+          "description": "Total de fotografías analizadas en la carpeta."
+        },
+        "healthyCount": {
+          "type": "number",
+          "description": "Número de fotos sanas."
+        },
+        "suspectCount": {
+          "type": "number",
+          "description": "Número de fotos sospechosas."
+        },
+        "damagedCount": {
+          "type": "number",
+          "description": "Número de fotos dañadas."
+        },
+        "problemCount": {
+          "type": "number",
+          "description": "Número total de fotos con errores."
+        },
+        "truncatedCount": {
+          "type": "number",
+          "description": "Cantidad de fotos con errores omitidas si supera el límite de 120 por documento."
+        },
+        "problemItems": {
+          "type": "array",
+          "description": "Lista acotada (máximo 120) de metadatos y huellas forenses de fotos con problemas."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación (servidor)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización (servidor)."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "primaryLabel",
+        "primaryRootPath",
+        "totalAnalyzedCount",
+        "healthyCount",
+        "suspectCount",
+        "damagedCount",
+        "problemCount",
+        "truncatedCount",
+        "problemItems",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditHistoryEvent": {
+      "title": "AuditHistoryEvent",
+      "description": "Registro cronológico inmutable de auditorías, búsquedas en respaldo, sustituciones y lotes guardados por usuario.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único del evento."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario del evento."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "step1_scan",
+            "step2_scan",
+            "replacement_applied",
+            "analysis_imported",
+            "preset_saved",
+            "session_saved"
+          ],
+          "maxLength": 32,
+          "description": "Categoría de la actividad registrada."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Título breve del evento."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Resumen descriptivo de lo ocurrido."
+        },
+        "folderLabel": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Nombre de la carpeta implicada."
+        },
+        "folderPath": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Ruta base o detalle de carpeta."
+        },
+        "filesCount": {
+          "type": "number",
+          "description": "Archivos procesados."
+        },
+        "problemsCount": {
+          "type": "number",
+          "description": "Archivos con problemas detectados."
+        },
+        "matchesCount": {
+          "type": "number",
+          "description": "Repuestos sanos encontrados."
+        },
+        "replacedCount": {
+          "type": "number",
+          "description": "Archivos sustituidos."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación (servidor)."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "eventType",
+        "title",
+        "summary",
+        "folderLabel",
+        "folderPath",
+        "filesCount",
+        "problemsCount",
+        "matchesCount",
+        "replacedCount",
+        "createdAt"
+      ]
+    },
+    "RecoverySession": {
+      "title": "RecoverySession",
+      "description": "Sesión de recuperación con nombre editable que memoriza el disco duro principal a analizar y los discos/carpetas de recuperación asociados.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único de la sesión."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario de la sesión."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nombre personalizado de la sesión de recuperación (renombrable)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Notas opcionales sobre la sesión o los discos."
+        },
+        "primaryDisk": {
+          "type": "object",
+          "description": "Descriptor del disco duro o carpeta principal a analizar ({ label, rootPath, kind })."
+        },
+        "recoveryDisks": {
+          "type": "array",
+          "description": "Lista acotada (máximo 50) de discos o carpetas de recuperación donde buscar repuestos sanos."
+        },
+        "recoveryDiskCount": {
+          "type": "number",
+          "description": "Número total de discos de recuperación registrados en la sesión."
+        },
+        "lastAnalyzedCount": {
+          "type": "number",
+          "description": "Último total de fotografías analizadas en esta sesión."
+        },
+        "lastProblemCount": {
+          "type": "number",
+          "description": "Último total de fotos con errores detectadas en esta sesión."
+        },
+        "lastReplacedCount": {
+          "type": "number",
+          "description": "Total acumulado de sustituciones realizadas en esta sesión."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación (servidor)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización (servidor)."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "notes",
+        "primaryDisk",
+        "recoveryDisks",
+        "recoveryDiskCount",
+        "lastAnalyzedCount",
+        "lastProblemCount",
+        "lastReplacedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado y contadores acumulados del usuario propietario."
+    },
+    "/users/{userId}/recoverySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/RecoverySession" },
+      "description": "Sesiones de recuperación nombrables, renombrables y borrables con disco principal y discos de respaldo."
+    },
+    "/users/{userId}/batchPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/BatchPreset" },
+      "description": "Lotes de carpetas del Paso 2 guardados por el usuario."
+    },
+    "/users/{userId}/savedAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/SavedAnalysis" },
+      "description": "Análisis del Paso 1 guardados por el usuario para reanudarlos sin reescanear."
+    },
+    "/users/{userId}/auditHistory/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditHistoryEvent" },
+      "description": "Histórico cronológico de auditorías, búsquedas y sustituciones del usuario."
+    }
+  }
+}

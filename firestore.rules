@@ -1,0 +1,584 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 4: Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'email',
+        'displayName',
+        'photoURL',
+        'theme',
+        'totalAudits',
+        'totalReplacements',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'email',
+        'displayName',
+        'photoURL',
+        'theme',
+        'totalAudits',
+        'totalReplacements',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid == request.auth.uid
+      && data.uid == userId
+      && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+      && data.displayName is string && data.displayName.size() <= 120
+      && data.photoURL is string && data.photoURL.size() <= 500
+      && data.theme is string && data.theme.size() <= 10 && (data.theme == 'dark' || data.theme == 'light')
+      && data.totalAudits is number && data.totalAudits >= 0 && data.totalAudits <= 1000000
+      && data.totalReplacements is number && data.totalReplacements >= 0 && data.totalReplacements <= 10000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBatchFolderEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['label', 'rootPath', 'kind'])
+        && entry.keys().hasOnly(['label', 'rootPath', 'kind'])
+        && entry.label is string && entry.label.size() >= 1 && entry.label.size() <= 180
+        && entry.rootPath is string && entry.rootPath.size() <= 300
+        && entry.kind is string && entry.kind.size() <= 20
+        && (entry.kind == 'native' || entry.kind == 'browser_input');
+    }
+
+    function isValidPrimaryDisk(disk) {
+      return disk is map
+        && disk.keys().hasAll(['label', 'rootPath', 'kind'])
+        && disk.keys().hasOnly(['label', 'rootPath', 'kind'])
+        && disk.label is string && disk.label.size() <= 180
+        && disk.rootPath is string && disk.rootPath.size() <= 300
+        && disk.kind is string && disk.kind.size() <= 20
+        && (disk.kind == 'native' || disk.kind == 'browser_input' || disk.kind == 'none');
+    }
+
+    function isValidRecoverySession(data, userId, sessionId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'name',
+        'notes',
+        'primaryDisk',
+        'recoveryDisks',
+        'recoveryDiskCount',
+        'lastAnalyzedCount',
+        'lastProblemCount',
+        'lastReplacedCount',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'userId',
+        'name',
+        'notes',
+        'primaryDisk',
+        'recoveryDisks',
+        'recoveryDiskCount',
+        'lastAnalyzedCount',
+        'lastProblemCount',
+        'lastReplacedCount',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == sessionId
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.notes is string && data.notes.size() <= 400
+      && isValidPrimaryDisk(data.primaryDisk)
+      && data.recoveryDisks is list
+      && data.recoveryDisks.size() <= 50
+      && (data.recoveryDisks.size() == 0 || isValidBatchFolderEntry(data.recoveryDisks[0]))
+      && data.recoveryDiskCount is number
+      && data.recoveryDiskCount == data.recoveryDisks.size()
+      && data.lastAnalyzedCount is number && data.lastAnalyzedCount >= 0 && data.lastAnalyzedCount <= 500000
+      && data.lastProblemCount is number && data.lastProblemCount >= 0 && data.lastProblemCount <= 500000
+      && data.lastReplacedCount is number && data.lastReplacedCount >= 0 && data.lastReplacedCount <= 500000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBatchPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'name',
+        'folders',
+        'folderCount',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'userId',
+        'name',
+        'folders',
+        'folderCount',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == presetId
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.folders is list
+      && data.folders.size() >= 1
+      && data.folders.size() <= 50
+      && isValidBatchFolderEntry(data.folders[0])
+      && data.folderCount is number
+      && data.folderCount == data.folders.size()
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidProblemItem(item) {
+      return item is map
+        && item.keys().hasAll([
+          'id',
+          'name',
+          'relativePath',
+          'size',
+          'lastModified',
+          'format',
+          'extension',
+          'width',
+          'height',
+          'decodesOk',
+          'health',
+          'sha256',
+          'findingLabels'
+        ])
+        && item.keys().hasOnly([
+          'id',
+          'name',
+          'relativePath',
+          'size',
+          'lastModified',
+          'format',
+          'extension',
+          'width',
+          'height',
+          'decodesOk',
+          'health',
+          'sha256',
+          'dHash',
+          'dHashTop',
+          'findingLabels',
+          'exifDate',
+          'exifModel',
+          'binaryChunkHashes'
+        ])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 300
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 200
+        && item.relativePath is string && item.relativePath.size() >= 1 && item.relativePath.size() <= 400
+        && item.size is number && item.size >= 0
+        && item.lastModified is number && item.lastModified >= 0
+        && item.format is string && item.format.size() >= 1 && item.format.size() <= 32
+        && item.extension is string && item.extension.size() <= 16
+        && item.width is number && item.width >= 0 && item.width <= 100000
+        && item.height is number && item.height >= 0 && item.height <= 100000
+        && item.decodesOk is bool
+        && item.health is string && item.health.size() <= 20 && (item.health == 'dañada' || item.health == 'sospechosa')
+        && item.sha256 is string && item.sha256.size() <= 128
+        && (!('dHash' in item) || (item.dHash is string && item.dHash.size() <= 64))
+        && (!('dHashTop' in item) || (item.dHashTop is string && item.dHashTop.size() <= 64))
+        && (!('exifDate' in item) || (item.exifDate is string && item.exifDate.size() <= 40))
+        && (!('exifModel' in item) || (item.exifModel is string && item.exifModel.size() <= 120))
+        && (!('binaryChunkHashes' in item) || (
+          item.binaryChunkHashes is list
+          && item.binaryChunkHashes.size() <= 16
+          && (item.binaryChunkHashes.size() == 0 || (item.binaryChunkHashes[0] is string && item.binaryChunkHashes[0].size() <= 64))
+        ))
+        && item.findingLabels is list && item.findingLabels.size() <= 12
+        && (item.findingLabels.size() == 0 || (item.findingLabels[0] is string && item.findingLabels[0].size() <= 160));
+    }
+
+    function isValidSavedAnalysis(data, userId, analysisId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'primaryLabel',
+        'primaryRootPath',
+        'totalAnalyzedCount',
+        'healthyCount',
+        'suspectCount',
+        'damagedCount',
+        'problemCount',
+        'truncatedCount',
+        'problemItems',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'userId',
+        'primaryLabel',
+        'primaryRootPath',
+        'totalAnalyzedCount',
+        'healthyCount',
+        'suspectCount',
+        'damagedCount',
+        'problemCount',
+        'truncatedCount',
+        'problemItems',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == analysisId
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && data.primaryLabel is string && data.primaryLabel.size() >= 1 && data.primaryLabel.size() <= 180
+      && data.primaryRootPath is string && data.primaryRootPath.size() <= 300
+      && data.totalAnalyzedCount is number && data.totalAnalyzedCount >= 0 && data.totalAnalyzedCount <= 500000
+      && data.healthyCount is number && data.healthyCount >= 0 && data.healthyCount <= 500000
+      && data.suspectCount is number && data.suspectCount >= 0 && data.suspectCount <= 500000
+      && data.damagedCount is number && data.damagedCount >= 0 && data.damagedCount <= 500000
+      && data.problemCount is number && data.problemCount >= 0 && data.problemCount <= 500000
+      && data.truncatedCount is number && data.truncatedCount >= 0 && data.truncatedCount <= 500000
+      && data.problemItems is list && data.problemItems.size() <= 120
+      && (data.problemItems.size() == 0 || isValidProblemItem(data.problemItems[0]))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditHistoryEvent(data, userId, eventId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'eventType',
+        'title',
+        'summary',
+        'folderLabel',
+        'folderPath',
+        'filesCount',
+        'problemsCount',
+        'matchesCount',
+        'replacedCount',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'userId',
+        'eventType',
+        'title',
+        'summary',
+        'folderLabel',
+        'folderPath',
+        'filesCount',
+        'problemsCount',
+        'matchesCount',
+        'replacedCount',
+        'createdAt'
+      ])
+      && isValidId(data.id)
+      && data.id == eventId
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && data.eventType is string && data.eventType.size() <= 32
+      && (
+        data.eventType == 'step1_scan'
+        || data.eventType == 'step2_scan'
+        || data.eventType == 'replacement_applied'
+        || data.eventType == 'analysis_imported'
+        || data.eventType == 'preset_saved'
+        || data.eventType == 'session_saved'
+      )
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.summary is string && data.summary.size() <= 400
+      && data.folderLabel is string && data.folderLabel.size() <= 180
+      && data.folderPath is string && data.folderPath.size() <= 300
+      && data.filesCount is number && data.filesCount >= 0 && data.filesCount <= 500000
+      && data.problemsCount is number && data.problemsCount >= 0 && data.problemsCount <= 500000
+      && data.matchesCount is number && data.matchesCount >= 0 && data.matchesCount <= 500000
+      && data.replacedCount is number && data.replacedCount >= 0 && data.replacedCount <= 500000
+      && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // User profile (PII strictly isolated to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display profile / theme preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'theme', 'email', 'updatedAt'])
+          // Action: Update accumulated audit counters
+          || incoming().diff(existing()).affectedKeys().hasOnly(['totalAudits', 'totalReplacements', 'updatedAt'])
+          // Action: Combined profile refresh & counters
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'theme', 'email', 'totalAudits', 'totalReplacements', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Named recovery sessions (primary disk + recovery disks)
+      match /recoverySessions/{sessionId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidRecoverySession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidRecoverySession(incoming(), userId, sessionId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Rename session or edit notes
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'updatedAt'])
+            // Action: Update primary disk and/or recovery disks
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'updatedAt'])
+            // Action: Sync latest scan/replacement counters
+            || incoming().diff(existing()).affectedKeys().hasOnly(['primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
+            // Action: Full session sync
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'primaryDisk', 'recoveryDisks', 'recoveryDiskCount', 'lastAnalyzedCount', 'lastProblemCount', 'lastReplacedCount', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Saved Step 2 batch folder presets
+      match /batchPresets/{presetId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidBatchPreset(incoming(), userId, presetId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidBatchPreset(incoming(), userId, presetId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Rename or update folders in batch preset
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'folders', 'folderCount', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Saved Step 1 analyses
+      match /savedAnalyses/{analysisId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(analysisId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(analysisId)
+          && isOwner(userId)
+          && isValidSavedAnalysis(incoming(), userId, analysisId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(analysisId)
+          && isOwner(userId)
+          && isValidSavedAnalysis(incoming(), userId, analysisId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Update informative root path or refreshed problem snapshot
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'primaryRootPath',
+              'totalAnalyzedCount',
+              'healthyCount',
+              'suspectCount',
+              'damagedCount',
+              'problemCount',
+              'truncatedCount',
+              'problemItems',
+              'updatedAt'
+            ])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(analysisId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Immutable per-user chronological audit history
+      match /auditHistory/{eventId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && isValidAuditHistoryEvent(incoming(), userId, eventId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && parentUserExists(userId);
+      }
+    }
+  }
+}

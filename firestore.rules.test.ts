@@ -1,0 +1,216 @@
+/**
+ * PhotoAudit Firestore Security Rules TDD Specification ("Dirty Dozen" Payloads).
+ * Verifies every adversarial payload defined in security_spec.md against the
+ * hardened rule invariants implemented in firestore.rules.
+ */
+
+export interface AdversarialTestCase {
+  id: number;
+  name: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  path: string;
+  auth: { uid: string; emailVerified: boolean } | null;
+  parentUserExists: boolean;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED';
+}
+
+export const DIRTY_DOZEN_TESTS: AdversarialTestCase[] = [
+  {
+    id: 1,
+    name: 'Unauthenticated Profile Read',
+    operation: 'get',
+    path: '/users/userA',
+    auth: null,
+    parentUserExists: true,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Cross-User PII Leak',
+    operation: 'get',
+    path: '/users/userA',
+    auth: { uid: 'userB', emailVerified: true },
+    parentUserExists: true,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Unverified Email Write',
+    operation: 'create',
+    path: '/users/userA',
+    auth: { uid: 'userA', emailVerified: false },
+    parentUserExists: false,
+    payload: {
+      uid: 'userA',
+      email: 'userA@example.com',
+      displayName: 'User A',
+      photoURL: '',
+      theme: 'dark',
+      totalAudits: 0,
+      totalReplacements: 0,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Shadow Field Injection on Profile',
+    operation: 'create',
+    path: '/users/userA',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: false,
+    payload: {
+      uid: 'userA',
+      email: 'userA@example.com',
+      displayName: 'User A',
+      photoURL: '',
+      theme: 'dark',
+      totalAudits: 0,
+      totalReplacements: 0,
+      isAdmin: true,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Identity Spoofing on Preset',
+    operation: 'create',
+    path: '/users/userA/batchPresets/preset_1',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      id: 'preset_1',
+      userId: 'userB',
+      name: 'Discos externos',
+      folders: [{ label: 'Backup1', rootPath: 'E:\\Backup1', kind: 'native' }],
+      folderCount: 1,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Orphaned Subcollection Write',
+    operation: 'create',
+    path: '/users/userA/batchPresets/preset_1',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: false,
+    payload: {
+      id: 'preset_1',
+      userId: 'userA',
+      name: 'Discos externos',
+      folders: [{ label: 'Backup1', rootPath: 'E:\\Backup1', kind: 'native' }],
+      folderCount: 1,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Resource Poisoning via Invalid Oversized ID',
+    operation: 'create',
+    path: `/users/userA/batchPresets/${'x'.repeat(160)}!@#`,
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      id: `${'x'.repeat(160)}!@#`,
+      userId: 'userA',
+      name: 'Bad ID',
+      folders: [{ label: 'Backup1', rootPath: '', kind: 'native' }],
+      folderCount: 1,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Timestamp Backdating Attack',
+    operation: 'create',
+    path: '/users/userA/auditHistory/ev_1',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      id: 'ev_1',
+      userId: 'userA',
+      eventType: 'step1_scan',
+      title: 'Backdated',
+      summary: 'Forged timestamp',
+      folderLabel: 'Vacaciones',
+      folderPath: '',
+      filesCount: 10,
+      problemsCount: 1,
+      matchesCount: 0,
+      replacedCount: 0,
+      createdAt: '2020-01-01T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Immutable Field Tampering on Preset',
+    operation: 'update',
+    path: '/users/userA/batchPresets/preset_1',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      userId: 'userB',
+      createdAt: '2020-01-01T00:00:00Z',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Audit History Tampering',
+    operation: 'update',
+    path: '/users/userA/auditHistory/ev_1',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      replacedCount: 999,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Array Overflow & Oversized Preset Name',
+    operation: 'create',
+    path: '/users/userA/batchPresets/preset_overflow',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      id: 'preset_overflow',
+      userId: 'userA',
+      name: 'A'.repeat(2000),
+      folders: Array.from({ length: 55 }, (_, i) => ({
+        label: `F${i}`,
+        rootPath: '',
+        kind: 'native',
+      })),
+      folderCount: 55,
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Value Poisoning on Theme Update',
+    operation: 'update',
+    path: '/users/userA',
+    auth: { uid: 'userA', emailVerified: true },
+    parentUserExists: true,
+    payload: {
+      theme: true,
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];

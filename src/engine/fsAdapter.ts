@@ -85,6 +85,24 @@ export function joinSafePath(...parts: string[]): string {
     .join('/');
 }
 
+export async function ensureReadPermission(
+  handle: FSADirectoryHandle
+): Promise<boolean> {
+  try {
+    if (typeof handle.queryPermission === 'function') {
+      const current = await handle.queryPermission({ mode: 'read' });
+      if (current === 'granted') return true;
+    }
+    if (typeof handle.requestPermission === 'function') {
+      const next = await handle.requestPermission({ mode: 'read' });
+      return next === 'granted';
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureReadWritePermission(
   handle: FSADirectoryHandle
 ): Promise<boolean> {
@@ -229,6 +247,10 @@ export class NativeDirectoryAdapter implements DirectoryAdapter {
   constructor(root: FSADirectoryHandle) {
     this.root = root;
     this.label = root.name;
+  }
+
+  getRootHandle(): FSADirectoryHandle {
+    return this.root;
   }
 
   async listPhotoFiles(

@@ -24,6 +24,7 @@ import {
   triggerTextDownload,
 } from '../engine/csvExport';
 import { extractLargestEmbeddedJpeg } from '../engine/forensicAnalyzer';
+import { resolveReplacementTargetPath } from '../engine/replacementMatcher';
 import {
   composeDisplayFolderPath,
   formatBytes,
@@ -80,7 +81,11 @@ function shellQuote(val: string): string {
 }
 
 function resolveTargetFilename(match: ReplacementCandidate): string {
-  return match.problemPhoto.name;
+  const targetRel = resolveReplacementTargetPath(
+    match.problemPhoto.name,
+    match.replacementPhoto.name
+  );
+  return targetRel;
 }
 
 function buildSingleCopyReplaceCommand(
@@ -91,6 +96,8 @@ function buildSingleCopyReplaceCommand(
 ): string {
   const rawPrimary = (primaryLabel ?? 'CARPETA_PRINCIPAL').trim();
   const isWin = /^[a-zA-Z]:/.test(rawPrimary) || rawPrimary.includes('\\');
+  const badRel = match.problemPhoto.relativePath;
+  const targetRel = resolveReplacementTargetPath(badRel, match.replacementPhoto.name);
 
   if (isWin) {
     const pBase = rawPrimary.replace(/[\\/]+$/, '');
@@ -100,14 +107,18 @@ function buildSingleCopyReplaceCommand(
       ''
     );
     const srcWin = `${bBase}\\${match.replacementPhoto.relativePath.replace(/\//g, '\\')}`;
-    const badRelWin = match.problemPhoto.relativePath.replace(/\//g, '\\');
-    const destWin = `${pBase}\\${badRelWin}`;
+    const badRelWin = badRel.replace(/\//g, '\\');
+    const targetRelWin = targetRel.replace(/\//g, '\\');
+    const badWin = `${pBase}\\${badRelWin}`;
+    const destWin = `${pBase}\\${targetRelWin}`;
     if (keepQuarantine) {
       const qWin = `${pBase}\\${QUARANTINE_DIR}\\${badRelWin}`;
       const qDir = qWin.slice(0, qWin.lastIndexOf('\\'));
-      return `mkdir "${qDir}" 2>nul & copy /Y "${destWin}" "${qWin}" && copy /Y "${srcWin}" "${destWin}"`;
+      const cleanup = badWin !== destWin ? ` && del /F /Q "${badWin}"` : '';
+      return `mkdir "${qDir}" 2>nul & copy /Y "${badWin}" "${qWin}" && copy /Y "${srcWin}" "${destWin}"${cleanup}`;
     }
-    return `copy /Y "${srcWin}" "${destWin}"`;
+    const cleanup = badWin !== destWin ? ` && del /F /Q "${badWin}"` : '';
+    return `copy /Y "${srcWin}" "${destWin}"${cleanup}`;
   }
 
   const cleanPrimaryRoot = rawPrimary.replace(/\/+$/, '');
@@ -125,15 +136,16 @@ function buildSingleCopyReplaceCommand(
     : `/RUTA/A/${match.backupSourceLabel}`;
 
   const srcFile = `${backupBase}/${match.replacementPhoto.relativePath}`;
-  const badRel = match.problemPhoto.relativePath;
-  const destFile = `${primaryBase}/${badRel}`;
+  const badFile = `${primaryBase}/${badRel}`;
+  const destFile = `${primaryBase}/${targetRel}`;
 
   if (keepQuarantine) {
     const qFile = `${primaryBase}/${QUARANTINE_DIR}/${badRel}`;
     const qDir = qFile.slice(0, qFile.lastIndexOf('/'));
-    return `mkdir -p ${shellQuote(qDir)} && mv -n ${shellQuote(destFile)} ${shellQuote(qFile)} && cp -p ${shellQuote(srcFile)} ${shellQuote(destFile)}`;
+    return `mkdir -p ${shellQuote(qDir)} && mv -n ${shellQuote(badFile)} ${shellQuote(qFile)} && cp -p ${shellQuote(srcFile)} ${shellQuote(destFile)}`;
   }
-  return `cp -pf ${shellQuote(srcFile)} ${shellQuote(destFile)}`;
+  const cleanup = badFile !== destFile ? ` && rm -f ${shellQuote(badFile)}` : '';
+  return `cp -pf ${shellQuote(srcFile)} ${shellQuote(destFile)}${cleanup}`;
 }
 
 async function loadFullPreviewUrl(

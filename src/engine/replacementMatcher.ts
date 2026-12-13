@@ -117,6 +117,36 @@ export function hasSameExtension(nameA: string, nameB: string): boolean {
   return extA.length > 0 && extA === extB;
 }
 
+/**
+ * Computes the destination relative path when replacing a damaged photo.
+ * - Same extension: keeps the exact damaged file path.
+ * - Different extension (cross-format visual replacement): keeps the damaged
+ *   folder + base name but adopts the healthy file's real extension so the
+ *   resulting file on disk never has a mismatched binary signature.
+ */
+export function resolveReplacementTargetPath(
+  damagedRelativePath: string,
+  replacementName: string
+): string {
+  const cleanBad = joinSafePath(damagedRelativePath);
+  const slashIdx = cleanBad.lastIndexOf('/');
+  const dir = slashIdx >= 0 ? cleanBad.slice(0, slashIdx) : '';
+  const badFile = slashIdx >= 0 ? cleanBad.slice(slashIdx + 1) : cleanBad;
+
+  if (hasSameExtension(badFile, replacementName)) {
+    return cleanBad;
+  }
+
+  const goodDot = replacementName.lastIndexOf('.');
+  const goodExt = goodDot > 0 ? replacementName.slice(goodDot) : '';
+  if (!goodExt) return cleanBad;
+
+  const badDot = badFile.lastIndexOf('.');
+  const badStem = badDot > 0 ? badFile.slice(0, badDot) : badFile;
+  const nextFile = `${badStem}${goodExt}`;
+  return dir ? `${dir}/${nextFile}` : nextFile;
+}
+
 export function normalizeBaseName(filename: string): string {
   const dot = filename.lastIndexOf('.');
   const stem = dot > 0 ? filename.slice(0, dot) : filename;
@@ -162,8 +192,11 @@ export function findMatchesForBackupCandidate(
   const sameNameMinColorCorr = 0.8 - sliderRelax * 0.12; // ~0.74 at default dist=10
 
   for (const problem of problemPhotos) {
-    // Never treat files with different extensions (e.g. .CR2 vs .JPG or .PNG vs .JPG) as replaceable
-    if (!hasSameExtension(candidate.name, problem.name)) {
+    const sameBaseName = normalizeBaseName(problem.name) === candidateNormName;
+    const sameExtension = hasSameExtension(candidate.name, problem.name);
+
+    // Never treat files with the SAME base name but DIFFERENT extensions (e.g. IMG_001.CR2 vs IMG_001.JPG) as replaceable
+    if (sameBaseName && !sameExtension) {
       continue;
     }
 
@@ -178,7 +211,6 @@ export function findMatchesForBackupCandidate(
       continue;
     }
 
-    const sameBaseName = normalizeBaseName(problem.name) === candidateNormName;
     const aspectOk = hasCompatibleAspectRatio(
       candidate.width,
       candidate.height,
@@ -228,16 +260,24 @@ export function findMatchesForBackupCandidate(
       }
     }
 
-    // 3. Top-half visual match — ONLY for photos with real lower-half gray/flat corruption
+    // 3. Top-half visual match — for photos with lower-half gray/flat corruption or structural truncation
+    const hasFlatLowerBand = hasLowerHalfVisualCorruption(problem);
+    const hasStructuralTruncation =
+      problem.eofMarkerOk === false ||
+      problem.findings.some(
+        (f) =>
+          f.code === 'JPEG_ZERO_RUN' ||
+          f.code === 'JPEG_TRUNCATED_SCAN' ||
+          f.code === 'FILE_ZERO_FILL'
+      );
+
     if (
       aspectOk &&
-      hasLowerHalfVisualCorruption(problem) &&
+      (hasFlatLowerBand || hasStructuralTruncation) &&
       candidate.dHashTop &&
       problem.dHashTop &&
       candidate.width > 0 &&
-      candidate.height > 0 &&
-      candidate.width === problem.width &&
-      candidate.height === problem.height
+      candidate.height > 0
     ) {
       const topHDist = hammingDistanceHex64(candidate.dHashTop, problem.dHashTop);
       const hasBothTopVHash = Boolean(candidate.vHashTop && problem.vHashTop);
@@ -255,15 +295,19 @@ export function findMatchesForBackupCandidate(
             isHashInformative(problem.vHashTop, problem.visualEntropyTop, 13)));
 
       const topColorCheck = compareColorSignatures(candidate.colorSigTop, problem.colorSigTop);
-      const topColorOk =
-        !topColorCheck ||
-        (sameBaseName
-          ? topColorCheck.meanAbsDiff <= sameNameMaxColorDiff &&
-            topColorCheck.corr >= sameNameMinColorCorr
-          : topColorCheck.meanAbsDiff <= diffNameMaxColorDiff &&
-            topColorCheck.corr >= diffNameMinColorCorr);
+      const strictTruncationOnly = !hasFlatLowerBand && hasStructuralTruncation;
+      const topColorOk = strictTruncationOnly
+        ? Boolean(topColorCheck && topColorCheck.meanAbsDiff <= 16 && topColorCheck.corr >= 0.93)
+        : !topColorCheck ||
+          (sameBaseName
+            ? topColorCheck.meanAbsDiff <= sameNameMaxColorDiff &&
+              topColorCheck.corr >= sameNameMinColorCorr
+            : topColorCheck.meanAbsDiff <= diffNameMaxColorDiff &&
+              topColorCheck.corr >= diffNameMinColorCorr);
 
-      const maxTop = config.maxTopDHashDistance;
+      const maxTop = strictTruncationOnly
+        ? Math.min(5, config.maxTopDHashDistance)
+        : config.maxTopDHashDistance;
 
       if (
         topInformative &&
@@ -282,7 +326,7 @@ export function findMatchesForBackupCandidate(
     }
 
     // 4. Optional normalized filename + same-extension match (essential when damaged file failed to decode at all)
-    if (config.matchByFilename && sameBaseName) {
+    if (config.matchByFilename && sameBaseName && sameExtension) {
       const dist =
         candidate.dHash && problem.dHash
           ? hammingDistanceHex64(candidate.dHash, problem.dHash)
@@ -338,11 +382,16 @@ export async function executeSafeReplacementOnDisk(
     );
   }
 
-  if (!hasSameExtension(match.problemPhoto.name, match.replacementPhoto.name)) {
+  const sameBaseName =
+    normalizeBaseName(match.problemPhoto.name) ===
+    normalizeBaseName(match.replacementPhoto.name);
+  const sameExt = hasSameExtension(match.problemPhoto.name, match.replacementPhoto.name);
+
+  if (sameBaseName && !sameExt) {
     const badExt = extractNormalizedExtension(match.problemPhoto.name) || 'sin extensión';
     const goodExt = extractNormalizedExtension(match.replacementPhoto.name) || 'sin extensión';
     throw new Error(
-      `Sustitución bloqueada: no se puede sustituir "${match.problemPhoto.name}" (.${badExt}) por un archivo con extensión diferente (.${goodExt}).`
+      `Sustitución bloqueada: no se puede sustituir "${match.problemPhoto.name}" (.${badExt}) por un archivo con el mismo nombre y extensión diferente (.${goodExt}).`
     );
   }
 
@@ -371,6 +420,11 @@ export async function executeSafeReplacementOnDisk(
     );
   }
 
+  const targetWritePath = resolveReplacementTargetPath(
+    resolvedBadPath,
+    match.replacementPhoto.name
+  );
+
   let quarantineTarget: string | null = null;
 
   // Step 1 (optional, ON by default): Backup damaged file into _cuarentena/ and verify
@@ -387,11 +441,11 @@ export async function executeSafeReplacementOnDisk(
     }
   }
 
-  // Step 2: Copy healthy photo directly into the bad photo's folder with the EXACT SAME filename
+  // Step 2: Copy healthy photo into the bad photo's folder (preserving honest extension if cross-format)
   const goodBuf = await backupAdapter.readFileBuffer(goodPath);
-  await primaryAdapter.writeFileBuffer(resolvedBadPath, goodBuf);
+  await primaryAdapter.writeFileBuffer(targetWritePath, goodBuf);
 
-  const verifiedNew = await primaryAdapter.getFileSize(resolvedBadPath);
+  const verifiedNew = await primaryAdapter.getFileSize(targetWritePath);
   if (verifiedNew !== goodBuf.byteLength) {
     throw new Error(
       quarantineTarget
@@ -400,8 +454,17 @@ export async function executeSafeReplacementOnDisk(
     );
   }
 
+  // Step 3: If cross-format replacement wrote a new extension (e.g. .png replacing .jpg), remove the old broken file
+  if (targetWritePath !== resolvedBadPath && badExists) {
+    try {
+      await primaryAdapter.deleteFile(resolvedBadPath);
+    } catch {
+      // Non-fatal if browser denied delete; replacement file is already verified on disk
+    }
+  }
+
   return quarantineTarget
-    ? `Foto buena copiada y sustituida como "${resolvedBadPath}" (respaldo en ${quarantineTarget})`
-    : `Foto buena copiada y sustituida directamente como "${resolvedBadPath}"`;
+    ? `Foto buena copiada y sustituida como "${targetWritePath}" (respaldo en ${quarantineTarget})`
+    : `Foto buena copiada y sustituida directamente como "${targetWritePath}"`;
 }
 

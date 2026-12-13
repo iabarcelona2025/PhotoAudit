@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ScanCountdown } from './ScanCountdown';
 import {
   applyDriveLetterToRootPath,
   composeDisplayFolderPath,
@@ -205,8 +206,12 @@ export function Step2BackupHunterView({
                 onClick={() => onRescanBackup()}
                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#2563EB]/45 bg-[#2563EB]/10 px-4 py-2 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/15 disabled:opacity-50 dark:border-[#60A5FA]/45 dark:bg-[#2563EB]/15 dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/25"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Reanalizar carpeta de repuesto
+                <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                {isScanning
+                  ? progress.isRescan
+                    ? 'Reanalizando carpeta…'
+                    : 'Analizando carpeta…'
+                  : 'Reanalizar carpeta de repuesto'}
               </button>
             )}
 
@@ -578,14 +583,17 @@ export function Step2BackupHunterView({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onCancelScan}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5]"
-            >
-              <X className="h-3.5 w-3.5" />
-              Cancelar
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ScanCountdown phase={progress.phase} etaFinishAtMs={progress.etaFinishAtMs} />
+              <button
+                type="button"
+                onClick={onCancelScan}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5]"
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancelar
+              </button>
+            </div>
           </div>
           <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5EC] dark:bg-[#262930]">
             <div

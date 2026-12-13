@@ -20,6 +20,7 @@ import {
   executeSafeReplacementOnDisk,
   findMatchesForBackupCandidate,
 } from './engine/replacementMatcher';
+import { ScanEtaTracker } from './engine/scanEta';
 import {
   DirectoryAdapter,
   PhotoFileRecord,
@@ -54,6 +55,8 @@ const IDLE_PROGRESS: ScanProgress = {
   suspectCount: 0,
   damagedCount: 0,
   matchesFoundLive: 0,
+  isRescan: false,
+  etaFinishAtMs: null,
 };
 
 interface ToastNotice {
@@ -232,7 +235,7 @@ export default function App() {
 
   // Step 1: Scan a single folder on the primary device
   const runPrimaryScan = useCallback(
-    async (adapter: DirectoryAdapter, activeConfig: ScanConfig) => {
+    async (adapter: DirectoryAdapter, activeConfig: ScanConfig, isRescan = false) => {
       abortStep1Ref.current?.abort();
       const controller = new AbortController();
       abortStep1Ref.current = controller;
@@ -256,7 +259,11 @@ export default function App() {
       setStep1Progress({
         ...IDLE_PROGRESS,
         phase: 'listing',
-        message: `Leyendo fotos en "${adapter.label}"…`,
+        isRescan,
+        etaFinishAtMs: null,
+        message: isRescan
+          ? `Releyendo fotos en "${adapter.label}"…`
+          : `Analizando carpeta "${adapter.label}" por primera vez…`,
       });
 
       try {
@@ -270,6 +277,8 @@ export default function App() {
           setStep1Progress({
             ...IDLE_PROGRESS,
             phase: 'done',
+            isRescan,
+            etaFinishAtMs: null,
             message: 'No se encontraron imágenes compatibles en esta carpeta.',
             skippedQuarantine: skippedQuarantineCount,
           });
@@ -281,10 +290,12 @@ export default function App() {
         let healthy = 0;
         let suspect = 0;
         let damaged = 0;
+        const etaTracker = new ScanEtaTracker(files);
 
         for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
           const entry = files[i];
+          const fileStartMs = performance.now();
 
           setStep1Progress({
             phase: 'analyzing',
@@ -296,6 +307,8 @@ export default function App() {
             suspectCount: suspect,
             damagedCount: damaged,
             matchesFoundLive: 0,
+            isRescan,
+            etaFinishAtMs: etaTracker.getCurrentEtaFinishAtMs(),
           });
 
           let foundProblemThisStep = false;
@@ -347,6 +360,8 @@ export default function App() {
               thumbnailUrl: null,
             });
           }
+
+          etaTracker.recordFileDone(i, performance.now() - fileStartMs);
 
           if (foundProblemThisStep || i < 20 || (i + 1) % 3 === 0 || i === files.length - 1) {
             setPrimaryPhotos([...results]);
@@ -407,7 +422,8 @@ export default function App() {
     async (
       adapter: DirectoryAdapter,
       activeConfig: ScanConfig,
-      bypassSameFolderCheck = false
+      bypassSameFolderCheck = false,
+      isRescan = false
     ) => {
       if (problemPhotos.length === 0) return;
 
@@ -440,7 +456,11 @@ export default function App() {
       setStep2Progress({
         ...IDLE_PROGRESS,
         phase: 'listing',
-        message: `Leyendo fotos en segundo dispositivo "${adapter.label}"…`,
+        isRescan,
+        etaFinishAtMs: null,
+        message: isRescan
+          ? `Reanalizando segundo dispositivo "${adapter.label}"…`
+          : `Analizando segundo dispositivo "${adapter.label}"…`,
       });
 
       try {
@@ -514,10 +534,12 @@ export default function App() {
         let damaged = 0;
         let matchesFoundLive = 0;
         const seenCandidateIds = new Set<string>();
+        const etaTracker = new ScanEtaTracker(files);
 
         for (let i = 0; i < files.length; i++) {
           if (signal.aborted) throw new DOMException('Escaneo cancelado', 'AbortError');
           const entry = files[i];
+          const fileStartMs = performance.now();
 
           setStep2Progress({
             phase: 'analyzing',
@@ -529,6 +551,8 @@ export default function App() {
             suspectCount: suspect,
             damagedCount: damaged,
             matchesFoundLive,
+            isRescan,
+            etaFinishAtMs: etaTracker.getCurrentEtaFinishAtMs(),
           });
 
           try {
@@ -579,6 +603,8 @@ export default function App() {
           } catch {
             damaged++;
           }
+
+          etaTracker.recordFileDone(i, performance.now() - fileStartMs);
 
           if ((i + 1) % 3 === 0) {
             await new Promise((r) => setTimeout(r, 0));
@@ -683,7 +709,7 @@ export default function App() {
 
   const handleRescanPrimary = useCallback(() => {
     if (!primaryAdapter) return;
-    void runPrimaryScan(primaryAdapter, config);
+    void runPrimaryScan(primaryAdapter, config, true);
   }, [primaryAdapter, config, runPrimaryScan]);
 
   const handleRescanBackup = useCallback(
@@ -695,7 +721,7 @@ export default function App() {
       // Clear previous matches for this backup folder immediately so the list empties and refills live
       setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== label));
       setActiveMatchId((curr) => (curr && curr.includes(`::${label}::`) ? null : curr));
-      void runBackupScan(adapter, config, false);
+      void runBackupScan(adapter, config, false, true);
     },
     [scannedBackupLabels, backupAdaptersByLabel, config, runBackupScan]
   );

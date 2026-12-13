@@ -119,6 +119,8 @@ export interface ScanProgress {
   suspectCount: number;
   damagedCount: number;
   matchesFoundLive: number;
+  isRescan?: boolean;
+  etaFinishAtMs?: number | null;
   errorMessage?: string;
 }
 

@@ -19,6 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ScanCountdown } from './ScanCountdown';
 import {
   buildPhotosCsv,
   buildProblemListText,
@@ -352,7 +353,11 @@ export function Step1AnalyzerView({
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin' : ''}`} />
-                  {isScanning ? 'Reanalizando carpeta…' : 'Reanalizar esta carpeta'}
+                  {isScanning
+                    ? progress.isRescan
+                      ? 'Reanalizando carpeta…'
+                      : 'Analizando carpeta…'
+                    : 'Reanalizar esta carpeta'}
                 </button>
 
                 <button
@@ -753,14 +758,17 @@ export function Step1AnalyzerView({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onCancelScan}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
-            >
-              <X className="h-3.5 w-3.5" />
-              Cancelar
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ScanCountdown phase={progress.phase} etaFinishAtMs={progress.etaFinishAtMs} />
+              <button
+                type="button"
+                onClick={onCancelScan}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#F6F7F9] dark:border-[#323640] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancelar
+              </button>
+            </div>
           </div>
           <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5EC] dark:bg-[#262930]">
             <div

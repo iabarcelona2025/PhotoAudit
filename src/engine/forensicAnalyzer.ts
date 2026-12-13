@@ -2263,6 +2263,95 @@ function computeVisualFingerprintFromCanvas(
   return { dHash, vHash, colorSig, entropy };
 }
 
+/**
+ * Extracts pure downsampled pixel grids for scale-, format-, and rotation-invariant
+ * pixel-to-pixel comparison:
+ * - pixelLuma16: 16x16 = 256 luminance values (0..255)
+ * - pixelRgb8: 8x8x3 = 192 spatial RGB values (0..255)
+ */
+function computePixelGridsFromCanvas(
+  source: CanvasImageSource,
+  srcWidth: number,
+  srcHeight: number
+): { pixelLuma16: number[]; pixelRgb8: number[] } {
+  const pixelLuma16: number[] = [];
+  const pixelRgb8: number[] = [];
+
+  // Two-step downscale for very large images (> 128px) produces smooth, anti-aliased grids
+  // that stay virtually identical regardless of source resolution (e.g. 5472px vs 800px).
+  const maxSrc = Math.max(srcWidth, srcHeight);
+  let intermediateCanvas: HTMLCanvasElement | null = null;
+  let drawSource: CanvasImageSource = source;
+  let drawW = srcWidth;
+  let drawH = srcHeight;
+
+  if (maxSrc > 128) {
+    intermediateCanvas = document.createElement('canvas');
+    intermediateCanvas.width = 64;
+    intermediateCanvas.height = 64;
+    const iCtx = intermediateCanvas.getContext('2d', { willReadFrequently: true });
+    if (iCtx) {
+      iCtx.imageSmoothingEnabled = true;
+      iCtx.imageSmoothingQuality = 'high';
+      iCtx.drawImage(source, 0, 0, srcWidth, srcHeight, 0, 0, 64, 64);
+      drawSource = intermediateCanvas;
+      drawW = 64;
+      drawH = 64;
+    }
+  }
+
+  try {
+    // 1. 16x16 luminance grid (256 spatial pixels)
+    const c16 = document.createElement('canvas');
+    c16.width = 16;
+    c16.height = 16;
+    try {
+      const ctx = c16.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(drawSource, 0, 0, drawW, drawH, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        for (let i = 0; i < 256; i++) {
+          const o = i * 4;
+          pixelLuma16.push(Math.round(0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]));
+        }
+      }
+    } finally {
+      c16.width = 0;
+      c16.height = 0;
+    }
+
+    // 2. 8x8 RGB grid (192 spatial color channels)
+    const c8 = document.createElement('canvas');
+    c8.width = 8;
+    c8.height = 8;
+    try {
+      const ctx = c8.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(drawSource, 0, 0, drawW, drawH, 0, 0, 8, 8);
+        const data = ctx.getImageData(0, 0, 8, 8).data;
+        for (let i = 0; i < 64; i++) {
+          const o = i * 4;
+          pixelRgb8.push(data[o], data[o + 1], data[o + 2]);
+        }
+      }
+    } finally {
+      c8.width = 0;
+      c8.height = 0;
+    }
+  } finally {
+    if (intermediateCanvas) {
+      intermediateCanvas.width = 0;
+      intermediateCanvas.height = 0;
+    }
+  }
+
+  return { pixelLuma16, pixelRgb8 };
+}
+
 function analyzeHorizontalBands(
   source: CanvasImageSource,
   srcWidth: number,
@@ -2659,6 +2748,8 @@ export async function analyzePhotoFile(
   let vHashTop: string | null = null;
   let colorSig: number[] | null = null;
   let colorSigTop: number[] | null = null;
+  let pixelLuma16: number[] | null = null;
+  let pixelRgb8: number[] | null = null;
   let visualEntropy = 0;
   let visualEntropyTop = 0;
   let bandAnalysis: BandAnalysisResult | null = null;
@@ -2689,6 +2780,7 @@ export async function analyzePhotoFile(
 
         const fullFp = computeVisualFingerprintFromCanvas(decoded.source, width, height, false);
         const topFp = computeVisualFingerprintFromCanvas(decoded.source, width, height, true);
+        const grids = computePixelGridsFromCanvas(decoded.source, width, height);
         dHash = fullFp.dHash;
         vHash = fullFp.vHash;
         colorSig = fullFp.colorSig;
@@ -2697,6 +2789,8 @@ export async function analyzePhotoFile(
         vHashTop = topFp.vHash;
         colorSigTop = topFp.colorSig;
         visualEntropyTop = topFp.entropy;
+        pixelLuma16 = grids.pixelLuma16.length === 256 ? grids.pixelLuma16 : null;
+        pixelRgb8 = grids.pixelRgb8.length === 192 ? grids.pixelRgb8 : null;
 
         bandAnalysis = analyzeHorizontalBands(
           decoded.source,
@@ -2823,6 +2917,8 @@ export async function analyzePhotoFile(
     vHashTop,
     colorSig,
     colorSigTop,
+    pixelLuma16,
+    pixelRgb8,
     visualEntropy,
     visualEntropyTop,
     thumbnailUrl,

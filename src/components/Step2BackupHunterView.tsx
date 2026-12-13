@@ -443,13 +443,15 @@ export function Step2BackupHunterView({
                   Tamaño mínimo del repuesto
                 </label>
                 <span className="font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
-                  ≥ {config.minReplacementScalePercent} %
+                  {config.minReplacementScalePercent === 0
+                    ? 'Cualquier tamaño'
+                    : `≥ ${config.minReplacementScalePercent} %`}
                 </span>
               </div>
               <input
                 id="step2-min-scale"
                 type="range"
-                min={40}
+                min={0}
                 max={100}
                 step={5}
                 value={config.minReplacementScalePercent}
@@ -459,8 +461,8 @@ export function Step2BackupHunterView({
                 className="w-full accent-[#2563EB]"
               />
               <div className="flex justify-between font-mono text-[10px] text-[#5A6270] tabular-nums dark:text-[#9BA1AE]">
-                <span>40 %</span>
-                <span>75 % Recomendada</span>
+                <span>0 % Cualquier tamaño</span>
+                <span>25 % Recomendada</span>
                 <span>100 % Igual o mayor</span>
               </div>
             </div>

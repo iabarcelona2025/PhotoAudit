@@ -83,7 +83,8 @@ function shellQuote(val: string): string {
 function resolveTargetFilename(match: ReplacementCandidate): string {
   const targetRel = resolveReplacementTargetPath(
     match.problemPhoto.name,
-    match.replacementPhoto.name
+    match.replacementPhoto.name,
+    match.replacementPhoto.format
   );
   return targetRel;
 }
@@ -97,7 +98,11 @@ function buildSingleCopyReplaceCommand(
   const rawPrimary = (primaryLabel ?? 'CARPETA_PRINCIPAL').trim();
   const isWin = /^[a-zA-Z]:/.test(rawPrimary) || rawPrimary.includes('\\');
   const badRel = match.problemPhoto.relativePath;
-  const targetRel = resolveReplacementTargetPath(badRel, match.replacementPhoto.name);
+  const targetRel = resolveReplacementTargetPath(
+    badRel,
+    match.replacementPhoto.name,
+    match.replacementPhoto.format
+  );
 
   if (isWin) {
     const pBase = rawPrimary.replace(/[\\/]+$/, '');

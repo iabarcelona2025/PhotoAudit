@@ -1,6 +1,7 @@
 import { joinSafePath } from './fsAdapter';
 import {
   DirectoryAdapter,
+  ImageFormatKind,
   PhotoFileRecord,
   QUARANTINE_DIR,
   ReplacementCandidate,
@@ -46,18 +47,22 @@ function isHashInformative(
   return true;
 }
 
-function hasCompatibleAspectRatio(
+function getAspectCompatibility(
   w1: number,
   h1: number,
   w2: number,
   h2: number
-): boolean {
-  if (w1 <= 0 || h1 <= 0 || w2 <= 0 || h2 <= 0) return true;
+): { directOk: boolean; rotatedOk: boolean; anyOk: boolean } {
+  if (w1 <= 0 || h1 <= 0 || w2 <= 0 || h2 <= 0) {
+    return { directOk: true, rotatedOk: false, anyOk: true };
+  }
   const r1 = w1 / h1;
   const r2 = w2 / h2;
   const directDiff = Math.abs(r1 - r2) / Math.max(r1, r2);
   const rotatedDiff = Math.abs(r1 - 1 / r2) / Math.max(r1, 1 / r2);
-  return Math.min(directDiff, rotatedDiff) <= 0.08;
+  const directOk = directDiff <= 0.1;
+  const rotatedOk = rotatedDiff <= 0.1;
+  return { directOk, rotatedOk, anyOk: directOk || rotatedOk };
 }
 
 function compareColorSignatures(
@@ -91,18 +96,228 @@ function compareColorSignatures(
   return { meanAbsDiff: sumAbs / n, corr };
 }
 
+type RotationDeg = 0 | 90 | 180 | 270;
+
+function sampleGridIndex(x: number, y: number, size: number, rot: RotationDeg): number {
+  switch (rot) {
+    case 0:
+      return y * size + x;
+    case 90:
+      return (size - 1 - x) * size + y;
+    case 180:
+      return (size - 1 - y) * size + (size - 1 - x);
+    case 270:
+      return x * size + (size - 1 - y);
+  }
+}
+
+interface PurePixelScore {
+  lumaCorr: number;
+  gradCorr: number;
+  centeredLumaMae: number;
+  rgbCorr: number;
+  rgbMae: number;
+  usableContrastOk: boolean;
+  equivalentDist: number;
+}
+
 /**
- * Top-half matching is ONLY appropriate when the damaged photo actually exhibits
- * a flat/gray visual corruption band affecting its lower half.
+ * Pure pixel-to-pixel comparison on the downsampled 16x16 luminance and 8x8 RGB grids.
+ * Invariant to file name, file extension, compression format, pixel resolution, and EXIF rotation.
+ */
+function comparePurePixelGrids(
+  lumaA: number[],
+  rgbA: number[] | null | undefined,
+  lumaB: number[],
+  rgbB: number[] | null | undefined,
+  rowCount: number,
+  rotB: RotationDeg
+): PurePixelScore {
+  const cols = 16;
+  const rows = Math.max(4, Math.min(16, rowCount));
+  const n = rows * cols;
+
+  // 1. Luminance ZNCC + centered MAE + visual texture/contrast check
+  let sumA = 0;
+  let sumB = 0;
+  let nonExtremeA = 0;
+  let nonExtremeB = 0;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const a = lumaA[y * 16 + x];
+      const b = lumaB[sampleGridIndex(x, y, 16, rotB)];
+      sumA += a;
+      sumB += b;
+      if (a > 8 && a < 247) nonExtremeA++;
+      if (b > 8 && b < 247) nonExtremeB++;
+    }
+  }
+
+  const meanA = sumA / n;
+  const meanB = sumB / n;
+
+  let cov = 0;
+  let varA = 0;
+  let varB = 0;
+  let centeredAbs = 0;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const da = lumaA[y * 16 + x] - meanA;
+      const db = lumaB[sampleGridIndex(x, y, 16, rotB)] - meanB;
+      cov += da * db;
+      varA += da * da;
+      varB += db * db;
+      centeredAbs += Math.abs(da - db);
+    }
+  }
+
+  const stdA = Math.sqrt(varA / n);
+  const stdB = Math.sqrt(varB / n);
+  const denom = Math.sqrt(varA * varB);
+  const lumaCorr = denom > 1e-6 ? cov / denom : 0;
+  const centeredLumaMae = centeredAbs / n;
+
+  // Reject featureless/blown-out regions (like pure white skies) so unrelated photos never collide
+  const usableRatioA = nonExtremeA / n;
+  const usableRatioB = nonExtremeB / n;
+  const minStd = rows < 16 ? 12 : 8;
+  const minUsableRatio = rows < 16 ? 0.45 : 0.3;
+  const usableContrastOk =
+    stdA >= minStd &&
+    stdB >= minStd &&
+    usableRatioA >= minUsableRatio &&
+    usableRatioB >= minUsableRatio;
+
+  // 2. Spatial gradient correlation (horizontal + vertical finite differences)
+  // Two unrelated photos with bright sky + dark ground have near-zero fine gradient correlation,
+  // whereas resized/re-encoded/recompressed copies of the same photo score 0.85..0.99+.
+  let gCov = 0;
+  let gVarA = 0;
+  let gVarB = 0;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const a0 = lumaA[y * 16 + x];
+      const b0 = lumaB[sampleGridIndex(x, y, 16, rotB)];
+
+      if (x + 1 < cols) {
+        const ga = lumaA[y * 16 + (x + 1)] - a0;
+        const gb = lumaB[sampleGridIndex(x + 1, y, 16, rotB)] - b0;
+        gCov += ga * gb;
+        gVarA += ga * ga;
+        gVarB += gb * gb;
+      }
+      if (y + 1 < rows) {
+        const ga = lumaA[(y + 1) * 16 + x] - a0;
+        const gb = lumaB[sampleGridIndex(x, y + 1, 16, rotB)] - b0;
+        gCov += ga * gb;
+        gVarA += ga * ga;
+        gVarB += gb * gb;
+      }
+    }
+  }
+
+  const gDenom = Math.sqrt(gVarA * gVarB);
+  const gradCorr = gDenom > 1e-6 ? gCov / gDenom : 0;
+
+  // 3. Spatial RGB color verification on the 8x8 color grid (proportional rows for partial top match)
+  let rgbCorr = lumaCorr;
+  let rgbMae = centeredLumaMae;
+
+  if (rgbA && rgbB && rgbA.length === 192 && rgbB.length === 192) {
+    const rgbRows = Math.max(2, Math.min(8, Math.floor((rows / 16) * 8)));
+    const rgbCount = rgbRows * 8 * 3;
+    let rSumA = 0;
+    let rSumB = 0;
+    let rAbs = 0;
+
+    for (let y = 0; y < rgbRows; y++) {
+      for (let x = 0; x < 8; x++) {
+        const idxA = (y * 8 + x) * 3;
+        const idxB = sampleGridIndex(x, y, 8, rotB) * 3;
+        for (let c = 0; c < 3; c++) {
+          const va = rgbA[idxA + c];
+          const vb = rgbB[idxB + c];
+          rSumA += va;
+          rSumB += vb;
+          rAbs += Math.abs(va - vb);
+        }
+      }
+    }
+
+    const rMeanA = rSumA / rgbCount;
+    const rMeanB = rSumB / rgbCount;
+    let rCov = 0;
+    let rVarA = 0;
+    let rVarB = 0;
+
+    for (let y = 0; y < rgbRows; y++) {
+      for (let x = 0; x < 8; x++) {
+        const idxA = (y * 8 + x) * 3;
+        const idxB = sampleGridIndex(x, y, 8, rotB) * 3;
+        for (let c = 0; c < 3; c++) {
+          const da = rgbA[idxA + c] - rMeanA;
+          const db = rgbB[idxB + c] - rMeanB;
+          rCov += da * db;
+          rVarA += da * da;
+          rVarB += db * db;
+        }
+      }
+    }
+
+    const rDenom = Math.sqrt(rVarA * rVarB);
+    rgbCorr = rDenom > 1e-6 ? rCov / rDenom : rAbs / rgbCount < 6 ? 1 : 0;
+    rgbMae = rAbs / rgbCount;
+  }
+
+  const combinedQuality = Math.max(0, Math.min(1, lumaCorr * 0.45 + gradCorr * 0.35 + rgbCorr * 0.2));
+  const equivalentDist = Math.max(0, Math.min(64, Math.round((1 - combinedQuality) * 64)));
+
+  return {
+    lumaCorr,
+    gradCorr,
+    centeredLumaMae,
+    rgbCorr,
+    rgbMae,
+    usableContrastOk,
+    equivalentDist,
+  };
+}
+
+/**
+ * Top-half / partial matching is used when the damaged photo has a flat gray band
+ * or structural truncation affecting its lower region.
  */
 function hasLowerHalfVisualCorruption(problem: PhotoFileRecord): boolean {
   const band = problem.bandAnalysis;
   if (!band) return false;
   return (
     band.largestContiguousPercent >= 10 &&
-    band.bandStartPercent >= 30 &&
-    band.bandEndPercent >= 68
+    band.bandStartPercent >= 25 &&
+    band.bandEndPercent >= 65
   );
+}
+
+const STRUCTURAL_TRUNCATION_CODES = new Set([
+  'DEAD_SECTOR_FILL',
+  'JPG_ENTROPY_ZERO_BLOCK',
+  'JPG_SEGMENT_TRUNCATED',
+  'JPG_ENTROPY_CORRUPT',
+  'JPG_NO_EOI',
+  'PNG_CHUNK_TRUNCATED',
+  'PNG_CRC_MISMATCH',
+  'PNG_NO_IEND',
+  'WEBP_TRUNCATED',
+  'GIF_TRUNCATED',
+  'BMP_TRUNCATED',
+  'FLAT_GRAY_BAND',
+]);
+
+function hasStructuralLowerCorruption(problem: PhotoFileRecord): boolean {
+  if (problem.eofMarkerOk === false) return true;
+  return problem.findings.some((f) => STRUCTURAL_TRUNCATION_CODES.has(f.code));
 }
 
 export function extractNormalizedExtension(filename: string): string {
@@ -118,32 +333,82 @@ export function hasSameExtension(nameA: string, nameB: string): boolean {
 }
 
 /**
- * Computes the destination relative path when replacing a damaged photo.
- * - Same extension: keeps the exact damaged file path.
- * - Different extension (cross-format visual replacement): keeps the damaged
- *   folder + base name but adopts the healthy file's real extension so the
+ * Returns true if a backup file is genuinely healthy and usable as a replacement:
+ * - Either health === 'sana'
+ * - Or health === 'sospechosa' ONLY because its filename extension was renamed
+ *   (FORMAT_EXT_MISMATCH), while its binary container, encoding, and decoded pixels are 100% intact.
+ */
+export function isUsableHealthyBackup(rec: PhotoFileRecord): boolean {
+  if (rec.health === 'sana') return true;
+  if (rec.health !== 'sospechosa' || !rec.decodesOk) return false;
+  if (rec.bandAnalysis?.hasSuspiciousBand) return false;
+  const nonOk = rec.findings.filter((f) => f.severity !== 'ok');
+  return nonOk.length > 0 && nonOk.every((f) => f.code === 'FORMAT_EXT_MISMATCH');
+}
+
+function canonicalExtensionForFormat(format?: ImageFormatKind): string | null {
+  switch (format) {
+    case 'JPEG':
+      return '.jpg';
+    case 'PNG':
+      return '.png';
+    case 'WEBP':
+      return '.webp';
+    case 'GIF':
+      return '.gif';
+    case 'BMP':
+      return '.bmp';
+    default:
+      return null;
+  }
+}
+
+function extensionMatchesBinaryFormat(extNoDot: string, format?: ImageFormatKind): boolean {
+  const e = extNoDot.toLowerCase();
+  if (!format) return false;
+  if (format === 'JPEG') return e === 'jpg' || e === 'jpeg';
+  if (format === 'PNG') return e === 'png';
+  if (format === 'WEBP') return e === 'webp';
+  if (format === 'GIF') return e === 'gif';
+  if (format === 'BMP') return e === 'bmp';
+  return false;
+}
+
+/**
+ * Computes the destination relative path when replacing a damaged photo:
+ * - If the healthy file's real binary format matches the damaged file's extension,
+ *   keeps the exact damaged filename and extension (even if the backup copy had a renamed extension).
+ * - If the healthy file is truly a different image format (e.g. genuine PNG replacing a damaged JPG),
+ *   keeps the damaged folder + base name and adopts the healthy file's real extension so the
  *   resulting file on disk never has a mismatched binary signature.
  */
 export function resolveReplacementTargetPath(
   damagedRelativePath: string,
-  replacementName: string
+  replacementName: string,
+  replacementFormat?: ImageFormatKind
 ): string {
   const cleanBad = joinSafePath(damagedRelativePath);
   const slashIdx = cleanBad.lastIndexOf('/');
   const dir = slashIdx >= 0 ? cleanBad.slice(0, slashIdx) : '';
   const badFile = slashIdx >= 0 ? cleanBad.slice(slashIdx + 1) : cleanBad;
+  const badExtNoDot = extractNormalizedExtension(badFile);
 
-  if (hasSameExtension(badFile, replacementName)) {
+  if (
+    hasSameExtension(badFile, replacementName) ||
+    extensionMatchesBinaryFormat(badExtNoDot, replacementFormat)
+  ) {
     return cleanBad;
   }
 
+  const realExtFromFormat = canonicalExtensionForFormat(replacementFormat);
   const goodDot = replacementName.lastIndexOf('.');
-  const goodExt = goodDot > 0 ? replacementName.slice(goodDot) : '';
-  if (!goodExt) return cleanBad;
+  const goodExtFromName = goodDot > 0 ? replacementName.slice(goodDot) : '';
+  const finalExt = realExtFromFormat ?? goodExtFromName;
+  if (!finalExt) return cleanBad;
 
   const badDot = badFile.lastIndexOf('.');
   const badStem = badDot > 0 ? badFile.slice(0, badDot) : badFile;
-  const nextFile = `${badStem}${goodExt}`;
+  const nextFile = `${badStem}${finalExt}`;
   return dir ? `${dir}/${nextFile}` : nextFile;
 }
 
@@ -167,29 +432,39 @@ export interface LiveMatchHit {
 /**
  * Checks a single HEALTHY candidate photo from a secondary device against
  * the catalog of damaged/suspect photos found in Step 1.
- * Enforces strict extension matching, multi-directional perceptual hashes (dHash + vHash),
- * spatial RGB color correlation, visual entropy guards against blown-out skies,
- * and strict lower-band gating for top-half matching.
+ *
+ * Pure pixel engine:
+ * 1. Exact SHA-256 match
+ * 2. Full-image pure pixel analysis (16x16 luminance ZNCC + 15x15 edge gradient correlation + 8x8 RGB)
+ *    supporting different filenames, extensions, image sizes, recompression, and EXIF rotations
+ * 3. Perceptual dHash + vHash + RGB fallback (for legacy cached catalogs)
+ * 4. Partial uncorrupted upper-region pixel analysis (dynamic top 25%..75% rows) for truncated/gray-band photos
+ * 5. Optional exact filename + same-extension fallback (when damaged file could not decode at all)
  */
 export function findMatchesForBackupCandidate(
   candidate: PhotoFileRecord,
   problemPhotos: PhotoFileRecord[],
   config: ScanConfig
 ): LiveMatchHit[] {
-  // Only healthy copies from Device 2 should trigger replacement alerts
-  if (candidate.health !== 'sana') return [];
+  if (!isUsableHealthyBackup(candidate)) return [];
   if (problemPhotos.length === 0) return [];
 
   const hits: LiveMatchHit[] = [];
   const candidateNormName = normalizeBaseName(candidate.name);
   const candidateMaxEdge = Math.max(candidate.width, candidate.height);
 
-  // Harmonize color verification thresholds smoothly with the user's similarity slider (maxDHashDistance: 2..19)
+  // Harmonize pixel similarity thresholds smoothly with the user's similarity slider (maxDHashDistance: 2..19)
   const sliderRelax = Math.max(0, Math.min(1, (config.maxDHashDistance - 2) / 17));
-  const diffNameMaxColorDiff = 18 + sliderRelax * 14; // ~24.6 at default dist=10
-  const diffNameMinColorCorr = 0.91 - sliderRelax * 0.08; // ~0.87 at default dist=10
-  const sameNameMaxColorDiff = 26 + sliderRelax * 18; // ~34.5 at default dist=10
-  const sameNameMinColorCorr = 0.8 - sliderRelax * 0.12; // ~0.74 at default dist=10
+  const minLumaCorr = 0.955 - sliderRelax * 0.085; // ~0.915 at default 84%
+  const minGradCorr = 0.88 - sliderRelax * 0.16; // ~0.805 at default 84%
+  const minRgbCorr = 0.935 - sliderRelax * 0.095; // ~0.89 at default 84%
+  const maxRgbMae = 22 + sliderRelax * 18; // ~30.5 at default 84%
+  const maxCenteredLumaMae = 18 + sliderRelax * 15; // ~25 at default 84%
+
+  const diffNameMaxColorDiff = 18 + sliderRelax * 14;
+  const diffNameMinColorCorr = 0.91 - sliderRelax * 0.08;
+  const sameNameMaxColorDiff = 26 + sliderRelax * 18;
+  const sameNameMinColorCorr = 0.8 - sliderRelax * 0.12;
 
   for (const problem of problemPhotos) {
     const sameBaseName = normalizeBaseName(problem.name) === candidateNormName;
@@ -200,7 +475,7 @@ export function findMatchesForBackupCandidate(
       continue;
     }
 
-    // Reject tiny downgraded thumbnails when both dimensions are known
+    // Respect user's minimum scale slider (0% allows any resolution)
     const problemMaxEdge = Math.max(problem.width, problem.height);
     if (
       candidateMaxEdge > 0 &&
@@ -211,21 +486,67 @@ export function findMatchesForBackupCandidate(
       continue;
     }
 
-    const aspectOk = hasCompatibleAspectRatio(
+    const aspect = getAspectCompatibility(
       candidate.width,
       candidate.height,
       problem.width,
       problem.height
     );
 
-    // 1. Exact SHA-256 (unlikely if damaged, but check first)
+    // 1. Exact SHA-256 match
     if (candidate.sha256 && problem.sha256 && candidate.sha256 === problem.sha256) {
       hits.push({ problemPhoto: problem, matchMethod: 'sha256', hammingDistance: 0 });
       continue;
     }
 
-    // 2. Full-image perceptual match (horizontal dHash + vertical vHash + spatial RGB color verification)
-    if (aspectOk && candidate.dHash && problem.dHash) {
+    // 2. Full-image Pure Pixel Analysis (16x16 luma ZNCC + 15x15 edge gradient + 8x8 RGB + EXIF rotations)
+    if (
+      aspect.anyOk &&
+      problem.pixelLuma16 &&
+      candidate.pixelLuma16 &&
+      problem.pixelLuma16.length === 256 &&
+      candidate.pixelLuma16.length === 256
+    ) {
+      const rotations: RotationDeg[] = [];
+      if (aspect.directOk) rotations.push(0, 180);
+      if (aspect.rotatedOk) rotations.push(90, 270);
+
+      let bestFull: PurePixelScore | null = null;
+      for (const rot of rotations) {
+        const score = comparePurePixelGrids(
+          problem.pixelLuma16,
+          problem.pixelRgb8,
+          candidate.pixelLuma16,
+          candidate.pixelRgb8,
+          16,
+          rot
+        );
+        if (
+          score.usableContrastOk &&
+          score.lumaCorr >= minLumaCorr &&
+          score.gradCorr >= minGradCorr &&
+          score.rgbCorr >= minRgbCorr &&
+          score.rgbMae <= maxRgbMae &&
+          score.centeredLumaMae <= maxCenteredLumaMae
+        ) {
+          if (!bestFull || score.equivalentDist < bestFull.equivalentDist) {
+            bestFull = score;
+          }
+        }
+      }
+
+      if (bestFull) {
+        hits.push({
+          problemPhoto: problem,
+          matchMethod: 'dhash',
+          hammingDistance: bestFull.equivalentDist,
+        });
+        continue;
+      }
+    }
+
+    // 3. Full-image perceptual hash fallback (dHash + vHash + RGB)
+    if (aspect.directOk && candidate.dHash && problem.dHash) {
       const hDist = hammingDistanceHex64(candidate.dHash, problem.dHash);
       const hasBothVHash = Boolean(candidate.vHash && problem.vHash);
       const vDist = hasBothVHash
@@ -260,72 +581,133 @@ export function findMatchesForBackupCandidate(
       }
     }
 
-    // 3. Top-half visual match — for photos with lower-half gray/flat corruption or structural truncation
+    // 4. Partial uncorrupted upper-region Pure Pixel Match (for truncated JPEGs or lower gray-band photos)
     const hasFlatLowerBand = hasLowerHalfVisualCorruption(problem);
-    const hasStructuralTruncation =
-      problem.eofMarkerOk === false ||
-      problem.findings.some(
-        (f) =>
-          f.code === 'JPEG_ZERO_RUN' ||
-          f.code === 'JPEG_TRUNCATED_SCAN' ||
-          f.code === 'FILE_ZERO_FILL'
-      );
+    const hasStructuralTruncation = hasStructuralLowerCorruption(problem);
 
-    if (
-      aspectOk &&
-      (hasFlatLowerBand || hasStructuralTruncation) &&
-      candidate.dHashTop &&
-      problem.dHashTop &&
-      candidate.width > 0 &&
-      candidate.height > 0
-    ) {
-      const topHDist = hammingDistanceHex64(candidate.dHashTop, problem.dHashTop);
-      const hasBothTopVHash = Boolean(candidate.vHashTop && problem.vHashTop);
-      const topVDist = hasBothTopVHash
-        ? hammingDistanceHex64(candidate.vHashTop, problem.vHashTop)
-        : topHDist;
-      const topCombined = Math.round((topHDist + topVDist) / 2);
-
-      // Require informative top-half contrast so blown-out white skies can never collide
-      const topInformative =
-        isHashInformative(candidate.dHashTop, candidate.visualEntropyTop, 13) &&
-        isHashInformative(problem.dHashTop, problem.visualEntropyTop, 13) &&
-        (!hasBothTopVHash ||
-          (isHashInformative(candidate.vHashTop, candidate.visualEntropyTop, 13) &&
-            isHashInformative(problem.vHashTop, problem.visualEntropyTop, 13)));
-
-      const topColorCheck = compareColorSignatures(candidate.colorSigTop, problem.colorSigTop);
-      const strictTruncationOnly = !hasFlatLowerBand && hasStructuralTruncation;
-      const topColorOk = strictTruncationOnly
-        ? Boolean(topColorCheck && topColorCheck.meanAbsDiff <= 16 && topColorCheck.corr >= 0.93)
-        : !topColorCheck ||
-          (sameBaseName
-            ? topColorCheck.meanAbsDiff <= sameNameMaxColorDiff &&
-              topColorCheck.corr >= sameNameMinColorCorr
-            : topColorCheck.meanAbsDiff <= diffNameMaxColorDiff &&
-              topColorCheck.corr >= diffNameMinColorCorr);
-
-      const maxTop = strictTruncationOnly
-        ? Math.min(5, config.maxTopDHashDistance)
-        : config.maxTopDHashDistance;
+    if (aspect.anyOk && (hasFlatLowerBand || hasStructuralTruncation)) {
+      let matchedPartial = false;
 
       if (
-        topInformative &&
-        topColorOk &&
-        topHDist <= maxTop &&
-        topVDist <= maxTop &&
-        topCombined <= maxTop
+        problem.pixelLuma16 &&
+        candidate.pixelLuma16 &&
+        problem.pixelLuma16.length === 256 &&
+        candidate.pixelLuma16.length === 256
       ) {
-        hits.push({
-          problemPhoto: problem,
-          matchMethod: 'dhash_top',
-          hammingDistance: topCombined,
-        });
-        continue;
+        // Choose clean top row windows to inspect (e.g., everything above detected gray band, or 75%/50%/37.5%)
+        const rowCandidates: number[] = [];
+        if (hasFlatLowerBand && problem.bandAnalysis) {
+          const preBandRows = Math.max(4, Math.min(12, Math.floor((problem.bandAnalysis.bandStartPercent / 100) * 16)));
+          rowCandidates.push(preBandRows);
+        }
+        for (const r of [12, 8, 6]) {
+          if (!rowCandidates.includes(r)) rowCandidates.push(r);
+        }
+
+        const rotations: RotationDeg[] = [];
+        if (aspect.directOk) rotations.push(0);
+        if (aspect.rotatedOk) rotations.push(90, 270);
+
+        const partialMinLuma = Math.max(0.93, minLumaCorr + 0.015);
+        const partialMinGrad = Math.max(0.85, minGradCorr + 0.04);
+        const partialMinRgb = Math.max(0.91, minRgbCorr + 0.015);
+        const partialMaxRgbMae = Math.min(22, maxRgbMae - 4);
+        const partialMaxLumaMae = Math.min(18, maxCenteredLumaMae - 4);
+
+        let bestPartial: PurePixelScore | null = null;
+        for (const rowCount of rowCandidates) {
+          for (const rot of rotations) {
+            const score = comparePurePixelGrids(
+              problem.pixelLuma16,
+              problem.pixelRgb8,
+              candidate.pixelLuma16,
+              candidate.pixelRgb8,
+              rowCount,
+              rot
+            );
+            if (
+              score.usableContrastOk &&
+              score.lumaCorr >= partialMinLuma &&
+              score.gradCorr >= partialMinGrad &&
+              score.rgbCorr >= partialMinRgb &&
+              score.rgbMae <= partialMaxRgbMae &&
+              score.centeredLumaMae <= partialMaxLumaMae
+            ) {
+              if (!bestPartial || score.equivalentDist < bestPartial.equivalentDist) {
+                bestPartial = score;
+              }
+            }
+          }
+          if (bestPartial) break;
+        }
+
+        if (bestPartial) {
+          hits.push({
+            problemPhoto: problem,
+            matchMethod: 'dhash_top',
+            hammingDistance: bestPartial.equivalentDist,
+          });
+          matchedPartial = true;
+        }
+      }
+
+      if (matchedPartial) continue;
+
+      // Fallback top-half dHash + vHash + RGB (for cached records without 16x16 grids)
+      if (
+        aspect.directOk &&
+        candidate.dHashTop &&
+        problem.dHashTop &&
+        candidate.width > 0 &&
+        candidate.height > 0
+      ) {
+        const topHDist = hammingDistanceHex64(candidate.dHashTop, problem.dHashTop);
+        const hasBothTopVHash = Boolean(candidate.vHashTop && problem.vHashTop);
+        const topVDist = hasBothTopVHash
+          ? hammingDistanceHex64(candidate.vHashTop, problem.vHashTop)
+          : topHDist;
+        const topCombined = Math.round((topHDist + topVDist) / 2);
+
+        const topInformative =
+          isHashInformative(candidate.dHashTop, candidate.visualEntropyTop, 13) &&
+          isHashInformative(problem.dHashTop, problem.visualEntropyTop, 13) &&
+          (!hasBothTopVHash ||
+            (isHashInformative(candidate.vHashTop, candidate.visualEntropyTop, 13) &&
+              isHashInformative(problem.vHashTop, problem.visualEntropyTop, 13)));
+
+        const topColorCheck = compareColorSignatures(candidate.colorSigTop, problem.colorSigTop);
+        const strictTruncationOnly = !hasFlatLowerBand && hasStructuralTruncation;
+        const topColorOk = strictTruncationOnly
+          ? Boolean(topColorCheck && topColorCheck.meanAbsDiff <= 16 && topColorCheck.corr >= 0.93)
+          : !topColorCheck ||
+            (sameBaseName
+              ? topColorCheck.meanAbsDiff <= sameNameMaxColorDiff &&
+                topColorCheck.corr >= sameNameMinColorCorr
+              : topColorCheck.meanAbsDiff <= diffNameMaxColorDiff &&
+                topColorCheck.corr >= diffNameMinColorCorr);
+
+        const maxTop = strictTruncationOnly
+          ? Math.min(5, config.maxTopDHashDistance)
+          : config.maxTopDHashDistance;
+
+        if (
+          topInformative &&
+          topColorOk &&
+          topHDist <= maxTop &&
+          topVDist <= maxTop &&
+          topCombined <= maxTop
+        ) {
+          hits.push({
+            problemPhoto: problem,
+            matchMethod: 'dhash_top',
+            hammingDistance: topCombined,
+          });
+          continue;
+        }
       }
     }
 
-    // 4. Optional normalized filename + same-extension match (essential when damaged file failed to decode at all)
+    // 5. Optional normalized filename + same-extension match (essential when damaged file failed to decode at all)
     if (config.matchByFilename && sameBaseName && sameExtension) {
       const dist =
         candidate.dHash && problem.dHash
@@ -367,7 +749,7 @@ async function resolveUniquePath(
  * Complete automatic replacement on disk:
  * 1. Locates the damaged photo inside the destination folder (supports root folder or direct subfolder)
  * 2. Optionally backs up the damaged photo into <PRIMARY>/_cuarentena/<relPath> and verifies byte size
- * 3. Copies the healthy replacement photo directly into the damaged photo's folder with the EXACT SAME filename
+ * 3. Copies the healthy replacement photo into the damaged photo's folder preserving honest binary extension
  * 4. Verifies the written file size matches the healthy source byte-for-byte
  */
 export async function executeSafeReplacementOnDisk(
@@ -422,7 +804,8 @@ export async function executeSafeReplacementOnDisk(
 
   const targetWritePath = resolveReplacementTargetPath(
     resolvedBadPath,
-    match.replacementPhoto.name
+    match.replacementPhoto.name,
+    match.replacementPhoto.format
   );
 
   let quarantineTarget: string | null = null;
@@ -441,7 +824,7 @@ export async function executeSafeReplacementOnDisk(
     }
   }
 
-  // Step 2: Copy healthy photo into the bad photo's folder (preserving honest extension if cross-format)
+  // Step 2: Copy healthy photo into the bad photo's folder (preserving honest extension based on real binary format)
   const goodBuf = await backupAdapter.readFileBuffer(goodPath);
   await primaryAdapter.writeFileBuffer(targetWritePath, goodBuf);
 
@@ -467,4 +850,3 @@ export async function executeSafeReplacementOnDisk(
     ? `Foto buena copiada y sustituida como "${targetWritePath}" (respaldo en ${quarantineTarget})`
     : `Foto buena copiada y sustituida directamente como "${targetWritePath}"`;
 }
-

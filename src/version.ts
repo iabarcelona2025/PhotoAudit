@@ -4,7 +4,7 @@
  * - Tras llegar al décimo (1.0.10), el siguiente suma 1 en la segunda cifra y pone 0 en la tercera: 1.1.0
  * - Repetir en cada ciclo: 1.1.1 -> ... -> 1.1.10 -> 1.2.0
  */
-export const APP_VERSION = '1.2.2';
+export const APP_VERSION = '1.2.3';
 
 export function nextAppVersion(current: string = APP_VERSION): string {
   const [majorRaw = 1, minorRaw = 0, patchRaw = 0] = current

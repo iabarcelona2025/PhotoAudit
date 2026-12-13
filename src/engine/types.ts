@@ -78,6 +78,8 @@ export interface PhotoFileRecord {
   vHashTop?: string | null;
   colorSig?: number[] | null;
   colorSigTop?: number[] | null;
+  pixelLuma16?: number[] | null;
+  pixelRgb8?: number[] | null;
   visualEntropy?: number;
   visualEntropyTop?: number;
   thumbnailUrl: string | null;

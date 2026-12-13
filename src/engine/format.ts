@@ -58,9 +58,9 @@ export function formatMatchMethodLabel(method: ReplacementMatchMethod): string {
     case 'sha256':
       return 'SHA-256 exacto';
     case 'dhash':
-      return 'Similitud visual (dHash)';
+      return 'Coincidencia de píxeles';
     case 'dhash_top':
-      return 'Mitad superior + mismas dim.';
+      return 'Zona superior intacta (píxeles)';
     case 'filename':
       return 'Nombre de archivo';
   }

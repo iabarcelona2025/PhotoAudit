@@ -19,6 +19,7 @@ import {
 import {
   executeSafeReplacementOnDisk,
   findMatchesForBackupCandidate,
+  isUsableHealthyBackup,
 } from './engine/replacementMatcher';
 import { ScanEtaTracker } from './engine/scanEta';
 import {
@@ -42,7 +43,7 @@ const DEFAULT_CONFIG: ScanConfig = {
   matchByFilename: true,
   maxDHashDistance: 10,
   maxTopDHashDistance: 9,
-  minReplacementScalePercent: 75,
+  minReplacementScalePercent: 25,
 };
 
 const IDLE_PROGRESS: ScanProgress = {
@@ -559,7 +560,7 @@ export default function App() {
             const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
             const rec = await analyzePhotoFile(entry, 'BACKUP', adapter.label, buf, activeConfig);
 
-            if (rec.health === 'sana') {
+            if (isUsableHealthyBackup(rec)) {
               healthy++;
               const hits = findMatchesForBackupCandidate(rec, problemPhotos, activeConfig);
 

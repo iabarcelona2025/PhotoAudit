@@ -1142,3 +1142,142 @@ export function pickBestCandidatePerProblem(
   const winnerIds = new Set(Array.from(bestByProblem.values()).map((c) => c.id));
   return candidates.filter((c) => winnerIds.has(c.id));
 }
+
+export interface BatchControversyAnalysis {
+  hasControversy: boolean;
+  reason: string;
+  distinctCandidates: ReplacementCandidate[];
+  recommended: ReplacementCandidate;
+}
+
+/**
+ * Determines whether there is a genuine ambiguity/controversy when multiple healthy backup
+ * copies exist for the SAME damaged photo during a batch replacement.
+ *
+ * Returns `hasControversy: false` only when:
+ * - All copies are byte-identical (same SHA-256), OR
+ * - The user already explicitly confirmed exactly one copy, OR
+ * - The top candidate is visually identical (dHash Δ <= 6) AND strictly higher resolution (>15% more pixels)
+ *   AND larger/equal byte size with no trade-off in match strength or exact filename.
+ *
+ * Otherwise returns `hasControversy: true` with a clear Spanish explanation so the batch pauses
+ * and lets the user choose visually before continuing.
+ */
+export function analyzeBatchCandidateControversy(
+  candidatesForSameProblem: ReplacementCandidate[]
+): BatchControversyAnalysis {
+  const sorted = [...candidatesForSameProblem].sort(compareReplacementQuality);
+  const recommended = sorted[0];
+
+  // Collapse byte-identical duplicates (same non-empty SHA-256 across backup disks)
+  const seenSha = new Set<string>();
+  const distinctCandidates: ReplacementCandidate[] = [];
+  for (const cand of sorted) {
+    const sha = cand.replacementPhoto.sha256?.trim();
+    if (sha) {
+      if (seenSha.has(sha)) continue;
+      seenSha.add(sha);
+    }
+    distinctCandidates.push(cand);
+  }
+
+  if (distinctCandidates.length <= 1) {
+    return {
+      hasControversy: false,
+      reason: '',
+      distinctCandidates,
+      recommended,
+    };
+  }
+
+  // If the user explicitly confirmed exactly one distinct candidate, honor that decision without pausing
+  const confirmed = distinctCandidates.filter((c) => c.status === 'confirmed');
+  if (confirmed.length === 1) {
+    return {
+      hasControversy: false,
+      reason: '',
+      distinctCandidates,
+      recommended: confirmed[0],
+    };
+  }
+
+  const best = distinctCandidates[0];
+  const bestTier = getMatchMethodQualityTier(best);
+  const bestPixels = (best.replacementPhoto.width || 0) * (best.replacementPhoto.height || 0);
+  const bestExactName =
+    best.problemPhoto.name.trim().toLowerCase() ===
+    best.replacementPhoto.name.trim().toLowerCase();
+
+  for (let i = 1; i < distinctCandidates.length; i++) {
+    const other = distinctCandidates[i];
+    const otherTier = getMatchMethodQualityTier(other);
+    const otherPixels = (other.replacementPhoto.width || 0) * (other.replacementPhoto.height || 0);
+    const otherExactName =
+      other.problemPhoto.name.trim().toLowerCase() ===
+      other.replacementPhoto.name.trim().toLowerCase();
+
+    // 1. Both candidates have dHash and look noticeably different (different shots, crops, or edits)
+    if (best.replacementPhoto.dHash && other.replacementPhoto.dHash) {
+      const pairDist = hammingDistanceHex64(
+        best.replacementPhoto.dHash,
+        other.replacementPhoto.dHash
+      );
+      if (pairDist > 6) {
+        return {
+          hasControversy: true,
+          reason:
+            'Las copias candidatas presentan diferencias visuales (posibles tomas distintas, recortes o ediciones).',
+          distinctCandidates,
+          recommended: best,
+        };
+      }
+    } else if (bestTier >= 4 || otherTier >= 4) {
+      // 2. Non-visual fallback match (filename/timestamp/size) with multiple distinct files
+      return {
+        hasControversy: true,
+        reason:
+          'Hay varias copias distintas que coinciden por nombre, fecha o tamaño sin verificación visual completa.',
+        distinctCandidates,
+        recommended: best,
+      };
+    }
+
+    // 3. Conflicting advantages (trade-off between resolution, file size, similarity, or exact filename)
+    const otherHasMorePixels = otherPixels > bestPixels;
+    const otherIsLargerFile = other.replacementPhoto.size > best.replacementPhoto.size * 1.05;
+    const otherCloserVisual =
+      best.hammingDistance !== null &&
+      other.hammingDistance !== null &&
+      other.hammingDistance + 2 <= best.hammingDistance;
+    const otherWinsExactName = otherExactName && !bestExactName;
+
+    if (otherHasMorePixels || otherIsLargerFile || otherCloserVisual || otherWinsExactName) {
+      return {
+        hasControversy: true,
+        reason:
+          'Ventajas repartidas entre copias (una destaca en similitud o nombre exacto y otra en resolución o tamaño).',
+        distinctCandidates,
+        recommended: best,
+      };
+    }
+
+    // 4. Close tie in resolution between two non-identical files (e.g., two different edits/compressions)
+    const strictlyHigherRes = bestPixels > 0 && otherPixels > 0 && bestPixels >= otherPixels * 1.15;
+    if (!strictlyHigherRes) {
+      return {
+        hasControversy: true,
+        reason:
+          'Hay varias copias distintas con resolución muy similar (posibles versiones o ediciones diferentes).',
+        distinctCandidates,
+        recommended: best,
+      };
+    }
+  }
+
+  return {
+    hasControversy: false,
+    reason: '',
+    distinctCandidates,
+    recommended: best,
+  };
+}

@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, X } from 'lucide-react';
 import { AccountWorkspaceView } from './components/AccountWorkspaceView';
 import { AuthModal } from './components/AuthModal';
+import {
+  BatchConflictDecision,
+  BatchConflictModal,
+  BatchConflictPrompt,
+} from './components/BatchConflictModal';
 import { ReplacementsStudioView } from './components/ReplacementsStudioView';
 import { Step1AnalyzerView } from './components/Step1AnalyzerView';
 import { Step2BackupHunterView } from './components/Step2BackupHunterView';
@@ -60,6 +65,7 @@ import {
   VirtualDirectoryAdapter,
 } from './engine/fsAdapter';
 import {
+  analyzeBatchCandidateControversy,
   executeSafeReplacementOnDisk,
   findMatchesForBackupCandidate,
   isUsableHealthyBackup,
@@ -210,6 +216,8 @@ export default function App() {
     exactOsMatch: boolean;
   } | null>(null);
   const [replacements, setReplacements] = useState<ReplacementCandidate[]>([]);
+  const replacementsRef = useRef<ReplacementCandidate[]>([]);
+  replacementsRef.current = replacements;
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{
@@ -217,6 +225,10 @@ export default function App() {
     total: number;
     currentName: string;
   } | null>(null);
+  const [batchConflict, setBatchConflict] = useState<BatchConflictPrompt | null>(null);
+  const batchConflictResolverRef = useRef<((decision: BatchConflictDecision) => void) | null>(
+    null
+  );
 
   // Step 2 sequential batch folder queue & saved batch presets (IndexedDB + JSON)
   const [backupQueue, setBackupQueue] = useState<BackupBatchQueueItem[]>([]);
@@ -1793,17 +1805,64 @@ export default function App() {
 
       let succeeded = 0;
       let failed = 0;
+      let skipped = 0;
+      let cancelledByUser = false;
+
+      const askUserToResolveConflict = (
+        prompt: BatchConflictPrompt
+      ): Promise<BatchConflictDecision> =>
+        new Promise<BatchConflictDecision>((resolve) => {
+          batchConflictResolverRef.current = resolve;
+          setBatchConflict(prompt);
+        });
 
       for (let i = 0; i < eligible.length; i++) {
-        const match = eligible[i];
-        setBusyMatchId(match.id);
+        let chosenMatch = eligible[i];
+        setBusyMatchId(chosenMatch.id);
         setBatchProgress({
           current: i + 1,
           total: eligible.length,
-          currentName: match.problemPhoto.name,
+          currentName: chosenMatch.problemPhoto.name,
         });
 
-        const backupAdapter = backupAdaptersByLabel[match.backupSourceLabel];
+        // Check all active sibling candidates for this damaged photo to see if there is a controversy
+        const activeSiblings = replacementsRef.current.filter(
+          (r) =>
+            r.problemPhoto.id === chosenMatch.problemPhoto.id &&
+            r.status !== 'replaced_on_disk' &&
+            r.status !== 'discarded'
+        );
+        if (activeSiblings.length >= 2) {
+          const analysis = analyzeBatchCandidateControversy(activeSiblings);
+          if (analysis.hasControversy) {
+            setActiveMatchId(analysis.recommended.id);
+            const decision = await askUserToResolveConflict({
+              problemPhoto: chosenMatch.problemPhoto,
+              candidates: analysis.distinctCandidates,
+              recommendedId: analysis.recommended.id,
+              reason: analysis.reason,
+              batchIndex: i + 1,
+              batchTotal: eligible.length,
+            });
+            setBatchConflict(null);
+            batchConflictResolverRef.current = null;
+
+            if (decision.action === 'cancel_batch') {
+              cancelledByUser = true;
+              break;
+            }
+            if (decision.action === 'skip') {
+              skipped++;
+              continue;
+            }
+            chosenMatch = decision.candidate;
+            setBusyMatchId(chosenMatch.id);
+          } else {
+            chosenMatch = analysis.recommended;
+          }
+        }
+
+        const backupAdapter = backupAdaptersByLabel[chosenMatch.backupSourceLabel];
         if (!backupAdapter) {
           failed++;
           continue;
@@ -1811,7 +1870,7 @@ export default function App() {
 
         try {
           const note = await executeSafeReplacementOnDisk(
-            match,
+            chosenMatch,
             targetPrimary,
             backupAdapter,
             keepQuarantineBackup
@@ -1819,18 +1878,18 @@ export default function App() {
           succeeded++;
           setReplacements((prev) =>
             prev.map((m) => {
-              if (m.id === match.id) {
+              if (m.id === chosenMatch.id) {
                 return { ...m, status: 'replaced_on_disk', actionNote: note };
               }
               if (
-                m.problemPhoto.id === match.problemPhoto.id &&
+                m.problemPhoto.id === chosenMatch.problemPhoto.id &&
                 m.status !== 'replaced_on_disk' &&
                 m.status !== 'discarded'
               ) {
                 return {
                   ...m,
                   status: 'discarded',
-                  actionNote: 'Foto ya sustituida en lote con el mejor repuesto',
+                  actionNote: 'Foto ya sustituida en lote con el repuesto elegido',
                 };
               }
               return m;
@@ -1841,20 +1900,30 @@ export default function App() {
         }
       }
 
+      setBatchConflict(null);
+      batchConflictResolverRef.current = null;
       setBusyMatchId(null);
       setBatchProgress(null);
 
-      if (succeeded > 0 && failed === 0) {
+      if (cancelledByUser) {
         showToast(
-          keepQuarantineBackup
-            ? `Lote completado: ${succeeded} fotos copiadas y sustituidas (respaldo en _cuarentena/).`
-            : `Lote completado: ${succeeded} fotos copiadas y sustituidas en disco.`
+          `Lote detenido: ${succeeded} sustituidas${skipped > 0 ? ` · ${skipped} omitidas` : ''}${failed > 0 ? ` · ${failed} con error` : ''}.`
+        );
+      } else if (succeeded > 0 && failed === 0) {
+        showToast(
+          skipped > 0
+            ? `Lote completado: ${succeeded} sustituidas · ${skipped} omitidas${keepQuarantineBackup ? ' (respaldo en _cuarentena/)' : ''}.`
+            : keepQuarantineBackup
+              ? `Lote completado: ${succeeded} fotos copiadas y sustituidas (respaldo en _cuarentena/).`
+              : `Lote completado: ${succeeded} fotos copiadas y sustituidas en disco.`
         );
       } else if (succeeded > 0 && failed > 0) {
         showToast(
-          `Lote finalizado: ${succeeded} sustituidas · ${failed} con error.`,
+          `Lote finalizado: ${succeeded} sustituidas${skipped > 0 ? ` · ${skipped} omitidas` : ''} · ${failed} con error.`,
           'error'
         );
+      } else if (skipped > 0 && failed === 0) {
+        showToast(`Lote finalizado: ${skipped} fotos omitidas sin modificar.`);
       } else {
         showToast(
           `No se pudo sustituir ninguna foto del lote (${failed} errores).`,
@@ -2740,6 +2809,18 @@ export default function App() {
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onSuccess={(msg) => showToast(msg)}
+      />
+
+      <BatchConflictModal
+        conflict={batchConflict}
+        primaryAdapter={primaryAdapter}
+        backupAdaptersByLabel={backupAdaptersByLabel}
+        onDecide={(decision) => {
+          const resolve = batchConflictResolverRef.current;
+          batchConflictResolverRef.current = null;
+          setBatchConflict(null);
+          resolve?.(decision);
+        }}
       />
 
       {/* Live Toast / Real-time Replacement Alert */}

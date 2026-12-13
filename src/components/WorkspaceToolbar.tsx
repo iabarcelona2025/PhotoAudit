@@ -10,6 +10,7 @@ interface WorkspaceToolbarProps {
   onJumpReplacements: () => void;
   onClearSession: () => void;
   hasSessionData: boolean;
+  isCompareLocked?: boolean;
 }
 
 export function WorkspaceToolbar({
@@ -22,6 +23,7 @@ export function WorkspaceToolbar({
   onJumpReplacements,
   onClearSession,
   hasSessionData,
+  isCompareLocked = false,
 }: WorkspaceToolbarProps) {
   return (
     <div className="border-b border-[#E2E5EC] bg-[#F6F7F9] dark:border-[#262930] dark:bg-[#16181C]">
@@ -59,8 +61,14 @@ export function WorkspaceToolbar({
                   <span aria-hidden="true">·</span>
                   <button
                     type="button"
+                    disabled={isCompareLocked}
+                    title={
+                      isCompareLocked
+                        ? 'Disponible cuando termine el análisis completo de la carpeta'
+                        : undefined
+                    }
                     onClick={onJumpReplacements}
-                    className="font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+                    className="font-semibold text-[#2563EB] hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline dark:text-[#60A5FA]"
                   >
                     {replacementsCount} repuestos encontrados
                   </button>

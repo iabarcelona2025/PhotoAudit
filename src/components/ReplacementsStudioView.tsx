@@ -331,7 +331,7 @@ export function ReplacementsStudioView({
       autoAdvanceTimerRef.current = null;
       setJustReplacedId((curr) => (curr === matchId ? null : curr));
       selectNextInListRef.current(matchId, 'replace');
-    }, 850);
+    }, 260);
   };
 
   const exportableMatches = useMemo(() => {
@@ -674,6 +674,9 @@ export function ReplacementsStudioView({
               const isReplaced = m.status === 'replaced_on_disk';
               const isDiscarded = m.status === 'discarded';
               const isCheckedForBatch = selectedBatchIds.has(m.id);
+              const isExactName =
+                m.problemPhoto.name.trim().toLowerCase() ===
+                m.replacementPhoto.name.trim().toLowerCase();
 
               return (
                 <li key={m.id}>
@@ -716,7 +719,14 @@ export function ReplacementsStudioView({
                         )}
                       </div>
                       <div className="min-w-0 flex-1 text-xs">
-                        <p className="truncate font-mono font-medium text-[#14171F] dark:text-[#F1F3F5]">
+                        <p
+                          className={`truncate font-mono ${
+                            isExactName
+                              ? 'block w-fit max-w-full rounded bg-[#16A34A] px-1.5 py-0.5 text-[11px] font-semibold text-white dark:bg-[#15803D] dark:text-white'
+                              : 'font-medium text-[#14171F] dark:text-[#F1F3F5]'
+                          }`}
+                          title={m.problemPhoto.name}
+                        >
                           {m.problemPhoto.name}
                         </p>
                         <p

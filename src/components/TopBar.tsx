@@ -12,6 +12,7 @@ interface TopBarProps {
   onDownloadProblemList: () => void;
   onLoadSimulation: () => void;
   isBusy: boolean;
+  isCompareLocked?: boolean;
 }
 
 export function TopBar({
@@ -23,6 +24,7 @@ export function TopBar({
   onDownloadProblemList,
   onLoadSimulation,
   isBusy,
+  isCompareLocked = false,
 }: TopBarProps) {
   const navItems: Array<{ id: ActiveView; label: string }> = [
     {
@@ -63,15 +65,24 @@ export function TopBar({
         >
           {navItems.map((item) => {
             const active = activeView === item.id;
+            const locked = item.id === 'repuestos' && isCompareLocked;
             return (
               <button
                 key={item.id}
                 type="button"
+                disabled={locked}
+                title={
+                  locked
+                    ? 'Disponible cuando termine el análisis completo de la carpeta'
+                    : undefined
+                }
                 onClick={() => onSelectView(item.id)}
                 className={`relative py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'text-[#14171F] dark:text-[#F1F3F5]'
-                    : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
+                  locked
+                    ? 'cursor-not-allowed text-[#8A92A0] opacity-50 dark:text-[#6B7280]'
+                    : active
+                      ? 'text-[#14171F] dark:text-[#F1F3F5]'
+                      : 'text-[#5A6270] hover:text-[#14171F] dark:text-[#9BA1AE] dark:hover:text-[#F1F3F5]'
                 }`}
               >
                 {item.label}

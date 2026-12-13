@@ -611,11 +611,19 @@ export function Step2BackupHunterView({
             {activeMatches.length > 0 && (
               <button
                 type="button"
+                disabled={isScanning}
+                title={
+                  isScanning
+                    ? 'Espera a que termine el análisis de la carpeta para comparar sin perder repuestos'
+                    : undefined
+                }
                 onClick={onOpenReplacementsView}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline disabled:cursor-not-allowed disabled:text-[#8A92A0] disabled:no-underline dark:text-[#60A5FA] dark:disabled:text-[#6B7280]"
               >
-                Comparar todos lado a lado
-                <ArrowRight className="h-3.5 w-3.5" />
+                {isScanning
+                  ? 'Comparar disponible al terminar el análisis…'
+                  : 'Comparar todos lado a lado'}
+                {!isScanning && <ArrowRight className="h-3.5 w-3.5" />}
               </button>
             )}
           </div>
@@ -671,8 +679,14 @@ export function Step2BackupHunterView({
 
                   <button
                     type="button"
+                    disabled={isScanning}
+                    title={
+                      isScanning
+                        ? 'Espera a que termine el análisis de la carpeta para comparar sin perder repuestos'
+                        : undefined
+                    }
                     onClick={() => onInspectReplacement(m.id)}
-                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-[#E2E5EC] disabled:text-[#5A6270] whitespace-nowrap shrink-0 dark:disabled:bg-[#262930] dark:disabled:text-[#8A92A0]"
                   >
                     Comparar
                   </button>

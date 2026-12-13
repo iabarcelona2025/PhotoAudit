@@ -216,6 +216,20 @@ export default function App() {
     step2Progress.phase === 'listing' ||
     step2Progress.phase === 'analyzing';
 
+  const handleSelectView = useCallback(
+    (view: ActiveView) => {
+      if (view === 'repuestos' && isAnyScanning) {
+        showToast(
+          'Espera a que termine el análisis de la carpeta antes de comparar los repuestos.',
+          'alert'
+        );
+        return;
+      }
+      setActiveView(view);
+    },
+    [isAnyScanning, showToast]
+  );
+
   // Step 1: Scan a single folder on the primary device
   const runPrimaryScan = useCallback(
     async (adapter: DirectoryAdapter, activeConfig: ScanConfig) => {
@@ -967,13 +981,14 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F7F9] text-[#14171F] transition-colors duration-150 dark:bg-[#121316] dark:text-[#F1F3F5]">
       <TopBar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={handleSelectView}
         problemCount={problemPhotos.length}
         replacementsCount={activeReplacements.length}
         pendingReplacementsCount={pendingReplacementsCount}
         onDownloadProblemList={handleQuickDownloadList}
         onLoadSimulation={() => void handleLoadSimulation()}
         isBusy={isAnyScanning}
+        isCompareLocked={isAnyScanning}
       />
 
       <WorkspaceToolbar
@@ -983,9 +998,10 @@ export default function App() {
         totalPrimary={primaryPhotos.length}
         problemCount={problemPhotos.length}
         replacementsCount={activeReplacements.length}
-        onJumpReplacements={() => setActiveView('repuestos')}
+        onJumpReplacements={() => handleSelectView('repuestos')}
         onClearSession={handleClearSession}
         hasSessionData={Boolean(primaryLabel || primaryPhotos.length > 0)}
+        isCompareLocked={isAnyScanning}
       />
 
       <main className="pb-16">
@@ -1054,10 +1070,11 @@ export default function App() {
             onCancelScan={() => abortStep2Ref.current?.abort()}
             onGoToStep1={() => setActiveView('analizar')}
             onInspectReplacement={(id) => {
+              if (isAnyScanning) return;
               setActiveMatchId(id);
               setActiveView('repuestos');
             }}
-            onOpenReplacementsView={() => setActiveView('repuestos')}
+            onOpenReplacementsView={() => handleSelectView('repuestos')}
           />
         )}
 
@@ -1101,7 +1118,7 @@ export default function App() {
             <BellRing className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
           )}
           <span className="flex-1">{toast.text}</span>
-          {toast.matchId && (
+          {toast.matchId && !isAnyScanning && (
             <button
               type="button"
               onClick={() => {

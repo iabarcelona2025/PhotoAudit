@@ -169,6 +169,24 @@ export interface DirectoryAdapter {
   getFileSize(relativePath: string): Promise<number>;
 }
 
+export type BackupBatchStatus =
+  | 'queued'
+  | 'scanning'
+  | 'done'
+  | 'skipped'
+  | 'error'
+  | 'cancelled';
+
+export interface BackupBatchQueueItem {
+  id: string;
+  label: string;
+  adapter: DirectoryAdapter;
+  status: BackupBatchStatus;
+  filesScanned: number;
+  matchesFound: number;
+  note?: string;
+}
+
 export const QUARANTINE_DIR = '_cuarentena';
 export const SKIP_QUARANTINE_DIRS = ['_cuarentena', '_cuarentena_LAB', '_cuarentena_MI'];
 

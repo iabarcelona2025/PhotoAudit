@@ -7,7 +7,11 @@ import {
   ClipboardPaste,
   FlaskConical,
   FolderOpen,
+  FolderPlus,
   HardDrive,
+  Layers,
+  Loader2,
+  Play,
   RefreshCw,
   Trash2,
   X,
@@ -26,6 +30,7 @@ import {
 } from '../engine/format';
 import { supportsDirectoryPicker } from '../engine/fsAdapter';
 import {
+  BackupBatchQueueItem,
   PhotoFileRecord,
   ReplacementCandidate,
   ScanConfig,
@@ -48,10 +53,18 @@ interface Step2BackupHunterViewProps {
   onDismissSameFolderWarning: () => void;
   onForceScanSameFolder: () => void;
   hasSimulationBackup: boolean;
+  backupQueue: BackupBatchQueueItem[];
+  isBatchRunning: boolean;
   onUpdateConfig: (patch: Partial<ScanConfig>) => void;
   onSelectUniversalBackup: (files: FileList) => void;
   onSelectNativeBackup: () => void;
+  onEnqueueNativeBackup: () => void;
+  onEnqueueUniversalBackup: (files: FileList) => void;
+  onRemoveQueuedBackup: (id: string) => void;
+  onClearBackupQueue: () => void;
+  onStartBackupBatch: () => void;
   onRescanBackup: (label?: string) => void;
+  onRescanAllBackups: () => void;
   onRunSimulationBackup: () => void;
   onClearBackupSearch: () => void;
   onCancelScan: () => void;
@@ -76,10 +89,18 @@ export function Step2BackupHunterView({
   onDismissSameFolderWarning,
   onForceScanSameFolder,
   hasSimulationBackup,
+  backupQueue,
+  isBatchRunning,
   onUpdateConfig,
   onSelectUniversalBackup,
   onSelectNativeBackup,
+  onEnqueueNativeBackup,
+  onEnqueueUniversalBackup,
+  onRemoveQueuedBackup,
+  onClearBackupQueue,
+  onStartBackupBatch,
   onRescanBackup,
+  onRescanAllBackups,
   onRunSimulationBackup,
   onClearBackupSearch,
   onCancelScan,
@@ -88,11 +109,30 @@ export function Step2BackupHunterView({
   onOpenReplacementsView,
 }: Step2BackupHunterViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const batchFileInputRef = useRef<HTMLInputElement | null>(null);
   const nativeSupported = supportsDirectoryPicker();
 
-  const isScanning = progress.phase === 'listing' || progress.phase === 'analyzing';
+  const isScanning =
+    progress.phase === 'listing' || progress.phase === 'analyzing' || isBatchRunning;
   const progressPct =
     progress.total > 0 ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : 0;
+
+  const queuedCount = useMemo(
+    () => backupQueue.filter((item) => item.status === 'queued').length,
+    [backupQueue]
+  );
+  const completedBatchCount = useMemo(
+    () =>
+      backupQueue.filter(
+        (item) =>
+          item.status === 'done' || item.status === 'skipped' || item.status === 'error'
+      ).length,
+    [backupQueue]
+  );
+  const activeBatchIndex = useMemo(
+    () => backupQueue.findIndex((item) => item.status === 'scanning'),
+    [backupQueue]
+  );
 
   const activeMatches = useMemo(
     () => replacements.filter((r) => r.status !== 'discarded'),
@@ -154,6 +194,21 @@ export function Step2BackupHunterView({
         }}
       />
 
+      <input
+        ref={batchFileInputRef}
+        type="file"
+        multiple
+        webkitdirectory=""
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            onEnqueueUniversalBackup(files);
+          }
+          e.target.value = '';
+        }}
+      />
+
       {/* Step 2 Hero / Secondary Disk Connector */}
       <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-6 dark:border-[#282B33] dark:bg-[#1A1C20]">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
@@ -199,19 +254,41 @@ export function Step2BackupHunterView({
                 : 'Elegir segundo disco / carpeta'}
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                if (nativeSupported) {
+                  onEnqueueNativeBackup();
+                } else {
+                  batchFileInputRef.current?.click();
+                }
+              }}
+              title="Añade varias carpetas a una cola y analízalas automáticamente una detrás de otra"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#2563EB]/45 bg-[#2563EB]/[0.07] px-4 py-2 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/14 dark:border-[#60A5FA]/45 dark:bg-[#2563EB]/14 dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/22"
+            >
+              <FolderPlus className="h-4 w-4" />
+              {backupQueue.length > 0
+                ? `Añadir carpeta al lote (${backupQueue.length})`
+                : 'Añadir carpetas en lote'}
+            </button>
+
             {rescanableBackupLabels.length > 0 && (
               <button
                 type="button"
                 disabled={isScanning}
-                onClick={() => onRescanBackup()}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#2563EB]/45 bg-[#2563EB]/10 px-4 py-2 text-xs font-semibold text-[#2563EB] whitespace-nowrap transition-colors hover:bg-[#2563EB]/15 disabled:opacity-50 dark:border-[#60A5FA]/45 dark:bg-[#2563EB]/15 dark:text-[#60A5FA] dark:hover:bg-[#2563EB]/25"
+                onClick={() =>
+                  rescanableBackupLabels.length > 1 ? onRescanAllBackups() : onRescanBackup()
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#14171F] whitespace-nowrap transition-colors hover:border-[#2563EB]/40 hover:text-[#2563EB] disabled:opacity-50 dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/40 dark:hover:text-[#60A5FA]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
                 {isScanning
                   ? progress.isRescan
                     ? 'Reanalizando carpeta…'
                     : 'Analizando carpeta…'
-                  : 'Reanalizar carpeta de repuesto'}
+                  : rescanableBackupLabels.length > 1
+                    ? `Reanalizar todas (${rescanableBackupLabels.length})`
+                    : 'Reanalizar carpeta de repuesto'}
               </button>
             )}
 
@@ -494,6 +571,145 @@ export function Step2BackupHunterView({
         </div>
       </section>
 
+      {/* Batch Folder Queue Panel */}
+      {backupQueue.length > 0 && (
+        <section className="space-y-3 rounded-xl border border-[#2563EB]/35 bg-[#FFFFFF] p-5 dark:border-[#3B82F6]/35 dark:bg-[#1A1C20]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />
+                <h2 className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                  Cola de búsqueda por lotes ({backupQueue.length}{' '}
+                  {backupQueue.length === 1 ? 'carpeta' : 'carpetas'})
+                </h2>
+              </div>
+              <p className="text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
+                {isBatchRunning
+                  ? `Analizando secuencialmente una detrás de otra (${completedBatchCount} de ${backupQueue.length} terminadas). Puedes seguir añadiendo carpetas mientras corre.`
+                  : queuedCount > 0
+                    ? `${queuedCount} ${queuedCount === 1 ? 'carpeta en espera' : 'carpetas en espera'} · Añade todas las que quieras y pulsa iniciar para que las recorra automáticamente.`
+                    : `Lote finalizado (${completedBatchCount} de ${backupQueue.length} procesadas).`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (nativeSupported) {
+                    onEnqueueNativeBackup();
+                  } else {
+                    batchFileInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E5EC] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:border-[#2563EB]/45 hover:text-[#2563EB] whitespace-nowrap dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5] dark:hover:border-[#60A5FA]/45 dark:hover:text-[#60A5FA]"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                Añadir otra carpeta
+              </button>
+
+              {queuedCount > 0 && !isScanning && (
+                <button
+                  type="button"
+                  onClick={onStartBackupBatch}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Iniciar lote ({queuedCount})
+                </button>
+              )}
+
+              {!isScanning && (
+                <button
+                  type="button"
+                  onClick={onClearBackupQueue}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E5EC] px-2.5 py-1.5 text-xs font-medium text-[#5A6270] hover:text-[#DC2626] whitespace-nowrap dark:border-[#323640] dark:text-[#9BA1AE] dark:hover:text-[#F87171]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Vaciar cola
+                </button>
+              )}
+            </div>
+          </div>
+
+          <ol className="divide-y divide-[#E2E5EC] overflow-hidden rounded-lg border border-[#E2E5EC] bg-[#F6F7F9] dark:divide-[#262930] dark:border-[#282B33] dark:bg-[#121316]">
+            {backupQueue.map((item, idx) => (
+              <li
+                key={item.id}
+                className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs ${
+                  item.status === 'scanning'
+                    ? 'bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15'
+                    : ''
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="w-6 shrink-0 text-right font-mono text-[11px] text-[#8A92A0] tabular-nums dark:text-[#6B7280]">
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <FolderOpen
+                    className={`h-4 w-4 shrink-0 ${
+                      item.status === 'scanning'
+                        ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                        : item.status === 'done'
+                          ? 'text-[#16A34A] dark:text-[#4ADE80]'
+                          : 'text-[#5A6270] dark:text-[#9BA1AE]'
+                    }`}
+                  />
+                  <span className="truncate font-mono font-semibold text-[#14171F] dark:text-[#F1F3F5]">
+                    {item.label}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5 text-[11px] tabular-nums">
+                  {item.status === 'queued' && (
+                    <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">En espera</span>
+                  )}
+                  {item.status === 'scanning' && (
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Analizando…
+                    </span>
+                  )}
+                  {item.status === 'done' && (
+                    <span className="font-medium text-[#16A34A] dark:text-[#4ADE80]">
+                      Completada · {item.filesScanned} fotos ·{' '}
+                      <strong className="font-semibold">
+                        {item.matchesFound}{' '}
+                        {item.matchesFound === 1 ? 'repuesto' : 'repuestos'}
+                      </strong>
+                    </span>
+                  )}
+                  {item.status === 'skipped' && (
+                    <span className="font-medium text-[#D97706] dark:text-[#FBBF24]">
+                      Omitida{item.note ? ` · ${item.note}` : ''}
+                    </span>
+                  )}
+                  {item.status === 'error' && (
+                    <span className="font-medium text-[#DC2626] dark:text-[#F87171]">
+                      Error{item.note ? ` · ${item.note}` : ''}
+                    </span>
+                  )}
+                  {item.status === 'cancelled' && (
+                    <span className="font-medium text-[#5A6270] dark:text-[#9BA1AE]">Cancelada</span>
+                  )}
+
+                  {item.status !== 'scanning' && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveQueuedBackup(item.id)}
+                      aria-label={`Quitar ${item.label} de la cola`}
+                      className="rounded p-1 text-[#8A92A0] transition-colors hover:bg-[#E2E5EC] hover:text-[#DC2626] dark:hover:bg-[#262930] dark:hover:text-[#F87171]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       {sameFolderWarning && (
         <div
           role="alert"
@@ -570,8 +786,15 @@ export function Step2BackupHunterView({
         <section className="rounded-xl border border-[#E2E5EC] bg-[#FFFFFF] p-5 dark:border-[#282B33] dark:bg-[#1A1C20]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
+              {isBatchRunning && backupQueue.length > 0 && (
+                <p className="text-[11px] font-semibold text-[#2563EB] tabular-nums dark:text-[#60A5FA]">
+                  Lote en curso · Carpeta{' '}
+                  {activeBatchIndex >= 0 ? activeBatchIndex + 1 : completedBatchCount + 1} de{' '}
+                  {backupQueue.length}
+                </p>
+              )}
               <p className="text-sm font-semibold text-[#14171F] dark:text-[#F1F3F5]">
-                {progress.message}
+                {progress.message || 'Preparando siguiente carpeta del lote…'}
               </p>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6270] dark:text-[#9BA1AE] tabular-nums">
                 <span>

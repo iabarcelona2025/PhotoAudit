@@ -5,6 +5,7 @@ import { Step1AnalyzerView } from './components/Step1AnalyzerView';
 import { Step2BackupHunterView } from './components/Step2BackupHunterView';
 import { ActiveView, TopBar } from './components/TopBar';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { parseImportedAnalysisFile } from './engine/analysisArchive';
 import { buildProblemListText, triggerTextDownload } from './engine/csvExport';
 import { createSyntheticDemoDisks } from './engine/demoGenerator';
 import { analyzePhotoFile } from './engine/forensicAnalyzer';
@@ -23,6 +24,7 @@ import {
 } from './engine/replacementMatcher';
 import { ScanEtaTracker } from './engine/scanEta';
 import {
+  BackupBatchQueueItem,
   DirectoryAdapter,
   PhotoFileRecord,
   ReplacementCandidate,
@@ -169,6 +171,14 @@ export default function App() {
     currentName: string;
   } | null>(null);
 
+  // Step 2 sequential batch folder queue
+  const [backupQueue, setBackupQueue] = useState<BackupBatchQueueItem[]>([]);
+  const backupQueueRef = useRef<BackupBatchQueueItem[]>([]);
+  backupQueueRef.current = backupQueue;
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const isBatchRunningRef = useRef(false);
+  const batchCancelRef = useRef(false);
+
   // Optional simulated backup disk ready for Step 2 when user runs Simulation
   const simBackupRef = useRef<VirtualDirectoryAdapter | null>(null);
   const [hasSimBackup, setHasSimBackup] = useState(false);
@@ -178,6 +188,8 @@ export default function App() {
   const abortStep2Ref = useRef<AbortController | null>(null);
   const primaryRootPathRef = useRef(primaryRootPath);
   primaryRootPathRef.current = primaryRootPath;
+  const configRef = useRef(config);
+  configRef.current = config;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -218,7 +230,8 @@ export default function App() {
     step1Progress.phase === 'listing' ||
     step1Progress.phase === 'analyzing' ||
     step2Progress.phase === 'listing' ||
-    step2Progress.phase === 'analyzing';
+    step2Progress.phase === 'analyzing' ||
+    isBatchRunning;
 
   const handleSelectView = useCallback(
     (view: ActiveView) => {
@@ -424,9 +437,23 @@ export default function App() {
       adapter: DirectoryAdapter,
       activeConfig: ScanConfig,
       bypassSameFolderCheck = false,
-      isRescan = false
-    ) => {
-      if (problemPhotos.length === 0) return;
+      isRescan = false,
+      options?: {
+        labelOverride?: string;
+        suppressEmptyToast?: boolean;
+        suppressSameFolderBanner?: boolean;
+      }
+    ): Promise<{
+      status: 'done' | 'skipped' | 'cancelled' | 'error';
+      filesScanned: number;
+      matchesFound: number;
+      note?: string;
+    }> => {
+      if (problemPhotos.length === 0) {
+        return { status: 'skipped', filesScanned: 0, matchesFound: 0, note: 'Sin fotos con errores' };
+      }
+
+      const effectiveLabel = options?.labelOverride?.trim() || adapter.label;
 
       abortStep2Ref.current?.abort();
       const controller = new AbortController();
@@ -434,23 +461,32 @@ export default function App() {
       const signal = controller.signal;
 
       setStep2Error(null);
-      setSameFolderWarning(null);
+      if (!options?.suppressSameFolderBanner) {
+        setSameFolderWarning(null);
+      }
 
       // 1. OS-level exact same directory check (FileSystemDirectoryHandle.isSameEntry)
       if (!bypassSameFolderCheck) {
         const sameByHandle = await isSameDirectoryAdapter(primaryAdapter, adapter);
         if (sameByHandle) {
-          setSameFolderWarning({
-            adapter,
-            label: adapter.label,
-            exactOsMatch: true,
-          });
-          setStep2Progress(IDLE_PROGRESS);
+          if (!options?.suppressSameFolderBanner) {
+            setSameFolderWarning({
+              adapter,
+              label: effectiveLabel,
+              exactOsMatch: true,
+            });
+            setStep2Progress(IDLE_PROGRESS);
+          }
           showToast(
-            `Aviso: "${adapter.label}" es la misma carpeta analizada en el Paso 1. Selecciona otro disco o copia de seguridad.`,
+            `Aviso: "${effectiveLabel}" es la misma carpeta analizada en el Paso 1. Omitida.`,
             'error'
           );
-          return;
+          return {
+            status: 'skipped',
+            filesScanned: 0,
+            matchesFound: 0,
+            note: 'Misma carpeta que el Paso 1',
+          };
         }
       }
 
@@ -460,8 +496,8 @@ export default function App() {
         isRescan,
         etaFinishAtMs: null,
         message: isRescan
-          ? `Reanalizando segundo dispositivo "${adapter.label}"…`
-          : `Analizando segundo dispositivo "${adapter.label}"…`,
+          ? `Reanalizando segundo dispositivo "${effectiveLabel}"…`
+          : `Analizando segundo dispositivo "${effectiveLabel}"…`,
       });
 
       try {
@@ -485,7 +521,7 @@ export default function App() {
           const overlapRatio = minTotal > 0 ? exactOverlap / minTotal : 0;
           const sameLabel =
             Boolean(primaryLabel) &&
-            primaryLabel!.trim().toLowerCase() === adapter.label.trim().toLowerCase();
+            primaryLabel!.trim().toLowerCase() === effectiveLabel.trim().toLowerCase();
 
           const looksLikeSameFolder =
             (sameLabel && (overlapRatio >= 0.8 || exactOverlap >= Math.min(5, minTotal))) ||
@@ -494,40 +530,54 @@ export default function App() {
               exactOverlap === files.length);
 
           if (looksLikeSameFolder) {
-            setSameFolderWarning({
-              adapter,
-              label: adapter.label,
-              exactOsMatch: false,
-            });
-            setStep2Progress(IDLE_PROGRESS);
+            if (!options?.suppressSameFolderBanner) {
+              setSameFolderWarning({
+                adapter,
+                label: effectiveLabel,
+                exactOsMatch: false,
+              });
+              setStep2Progress(IDLE_PROGRESS);
+            }
             showToast(
-              `Aviso: "${adapter.label}" parece ser la misma carpeta que analizaste en el Paso 1. Elige otro disco de respaldo.`,
+              `Aviso: "${effectiveLabel}" parece ser la misma carpeta que analizaste en el Paso 1. Omitida.`,
               'error'
             );
-            return;
+            return {
+              status: 'skipped',
+              filesScanned: 0,
+              matchesFound: 0,
+              note: 'Parece ser la misma carpeta del Paso 1',
+            };
           }
         }
 
         // Clear previous replacement results for this backup folder so the list wipes clean and refills live
-        setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== adapter.label));
+        setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== effectiveLabel));
         setActiveMatchId((curr) =>
-          curr && curr.includes(`::${adapter.label}::`) ? null : curr
+          curr && curr.includes(`::${effectiveLabel}::`) ? null : curr
         );
 
-        setBackupAdaptersByLabel((prev) => ({ ...prev, [adapter.label]: adapter }));
+        setBackupAdaptersByLabel((prev) => ({ ...prev, [effectiveLabel]: adapter }));
         setScannedBackupLabels((prev) =>
-          prev.includes(adapter.label) ? prev : [...prev, adapter.label]
+          prev.includes(effectiveLabel) ? prev : [...prev, effectiveLabel]
         );
 
         if (files.length === 0) {
           setStep2Progress({
             ...IDLE_PROGRESS,
             phase: 'done',
-            message: `No se encontraron imágenes en "${adapter.label}".`,
+            message: `No se encontraron imágenes en "${effectiveLabel}".`,
             skippedQuarantine: skippedQuarantineCount,
           });
-          showToast(`No se encontraron fotos compatibles en "${adapter.label}".`, 'error');
-          return;
+          if (!options?.suppressEmptyToast) {
+            showToast(`No se encontraron fotos compatibles en "${effectiveLabel}".`, 'error');
+          }
+          return {
+            status: 'done',
+            filesScanned: 0,
+            matchesFound: 0,
+            note: 'Sin fotos compatibles',
+          };
         }
 
         let healthy = 0;
@@ -544,7 +594,7 @@ export default function App() {
 
           setStep2Progress({
             phase: 'analyzing',
-            message: `Buscando repuestos en "${adapter.label}": ${entry.relativePath}`,
+            message: `Buscando repuestos en "${effectiveLabel}": ${entry.relativePath}`,
             current: i,
             total: files.length,
             skippedQuarantine: skippedQuarantineCount,
@@ -558,7 +608,7 @@ export default function App() {
 
           try {
             const buf = await readFileBufferWithRetry(adapter, entry.relativePath);
-            const rec = await analyzePhotoFile(entry, 'BACKUP', adapter.label, buf, activeConfig);
+            const rec = await analyzePhotoFile(entry, 'BACKUP', effectiveLabel, buf, activeConfig);
 
             if (isUsableHealthyBackup(rec)) {
               healthy++;
@@ -566,12 +616,12 @@ export default function App() {
 
               if (hits.length > 0) {
                 for (const hit of hits) {
-                  const candidateId = `${hit.problemPhoto.id}::${adapter.label}::${rec.relativePath}`;
+                  const candidateId = `${hit.problemPhoto.id}::${effectiveLabel}::${rec.relativePath}`;
                   const newMatch: ReplacementCandidate = {
                     id: candidateId,
                     problemPhoto: hit.problemPhoto,
                     replacementPhoto: rec,
-                    backupSourceLabel: adapter.label,
+                    backupSourceLabel: effectiveLabel,
                     matchMethod: hit.matchMethod,
                     hammingDistance: hit.hammingDistance,
                     status: 'pending',
@@ -589,7 +639,7 @@ export default function App() {
                     matchesFoundLive++;
                     setActiveMatchId((curr) => curr ?? candidateId);
                     showToast(
-                      `¡Repuesto sano encontrado para ${hit.problemPhoto.name} en ${adapter.label}!`,
+                      `¡Repuesto sano encontrado para ${hit.problemPhoto.name} en ${effectiveLabel}!`,
                       'alert',
                       candidateId
                     );
@@ -614,7 +664,7 @@ export default function App() {
 
         setStep2Progress({
           phase: 'done',
-          message: `Búsqueda finalizada en "${adapter.label}"`,
+          message: `Búsqueda finalizada en "${effectiveLabel}"`,
           current: files.length,
           total: files.length,
           skippedQuarantine: skippedQuarantineCount,
@@ -624,11 +674,17 @@ export default function App() {
           matchesFoundLive,
         });
 
-        if (matchesFoundLive === 0) {
+        if (matchesFoundLive === 0 && !options?.suppressEmptyToast) {
           showToast(
-            `Escaneo de "${adapter.label}" completado sin nuevos repuestos sanos.`
+            `Escaneo de "${effectiveLabel}" completado sin nuevos repuestos sanos.`
           );
         }
+
+        return {
+          status: 'done',
+          filesScanned: files.length,
+          matchesFound: matchesFoundLive,
+        };
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           setStep2Progress((p) => ({
@@ -636,15 +692,212 @@ export default function App() {
             phase: 'cancelled',
             message: 'Búsqueda en segundo disco cancelada.',
           }));
-          return;
+          return { status: 'cancelled', filesScanned: 0, matchesFound: 0, note: 'Cancelado' };
         }
         const msg = err instanceof Error ? err.message : 'Error al escanear el segundo disco.';
         setStep2Error(msg);
         setStep2Progress((p) => ({ ...p, phase: 'error', errorMessage: msg }));
+        return { status: 'error', filesScanned: 0, matchesFound: 0, note: msg };
       }
     },
     [problemPhotos, primaryAdapter, primaryLabel, primaryPhotos, showToast]
   );
+
+  // Queue helper: deduplicates exact OS directory handles and disambiguates colliding leaf folder names
+  const enqueueBackupAdapter = useCallback(
+    async (adapter: DirectoryAdapter) => {
+      for (const existing of backupQueueRef.current) {
+        if (
+          (existing.status === 'queued' || existing.status === 'scanning') &&
+          (await isSameDirectoryAdapter(existing.adapter, adapter))
+        ) {
+          showToast(`La carpeta "${existing.label}" ya está en la cola de búsqueda.`);
+          return;
+        }
+      }
+
+      const usedLabels = new Set<string>([
+        ...backupQueueRef.current.map((item) => item.label),
+        ...Object.keys(backupAdaptersByLabel),
+      ]);
+
+      let uniqueLabel = adapter.label;
+      if (usedLabels.has(uniqueLabel)) {
+        // Reuse existing label only if it is the exact same OS folder already scanned earlier
+        const prevSame = backupAdaptersByLabel[uniqueLabel];
+        const isSamePrev = prevSame ? await isSameDirectoryAdapter(prevSame, adapter) : false;
+        if (!isSamePrev) {
+          let suffix = 2;
+          while (usedLabels.has(`${adapter.label} (${suffix})`)) suffix++;
+          uniqueLabel = `${adapter.label} (${suffix})`;
+        }
+      }
+
+      const nextItem: BackupBatchQueueItem = {
+        id: `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        label: uniqueLabel,
+        adapter,
+        status: 'queued',
+        filesScanned: 0,
+        matchesFound: 0,
+      };
+
+      const nextQueue = [...backupQueueRef.current, nextItem];
+      backupQueueRef.current = nextQueue;
+      setBackupQueue(nextQueue);
+      showToast(
+        isBatchRunningRef.current
+          ? `"${uniqueLabel}" añadida a la cola activa (se analizará automáticamente al terminar la actual).`
+          : `"${uniqueLabel}" añadida a la cola por lotes (${nextQueue.filter((i) => i.status === 'queued').length} en espera).`
+      );
+    },
+    [backupAdaptersByLabel, showToast]
+  );
+
+  const handleEnqueueNativeBackup = useCallback(async () => {
+    setStep2Error(null);
+    try {
+      const adapter = await pickNativeDirectory('photoaudit-backup-batch-dir');
+      await enqueueBackupAdapter(adapter);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setStep2Error(err instanceof Error ? err.message : 'No se pudo añadir la carpeta a la cola.');
+    }
+  }, [enqueueBackupAdapter]);
+
+  const handleEnqueueUniversalBackup = useCallback(
+    (files: FileList) => {
+      const adapter = new BrowserFileListAdapter(files);
+      void enqueueBackupAdapter(adapter);
+    },
+    [enqueueBackupAdapter]
+  );
+
+  const handleRemoveQueuedBackup = useCallback((id: string) => {
+    setBackupQueue((prev) => {
+      const next = prev.filter((item) => !(item.id === id && item.status !== 'scanning'));
+      backupQueueRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleClearBackupQueue = useCallback(() => {
+    setBackupQueue((prev) => {
+      const next = prev.filter((item) => item.status === 'scanning');
+      backupQueueRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleStartBackupBatch = useCallback(async () => {
+    if (isBatchRunningRef.current || problemPhotos.length === 0) return;
+    if (!backupQueueRef.current.some((item) => item.status === 'queued')) return;
+
+    isBatchRunningRef.current = true;
+    batchCancelRef.current = false;
+    setIsBatchRunning(true);
+    setStep2Error(null);
+    setSameFolderWarning(null);
+
+    let foldersProcessed = 0;
+    let totalBatchMatches = 0;
+
+    try {
+      while (!batchCancelRef.current) {
+        const nextItem = backupQueueRef.current.find((item) => item.status === 'queued');
+        if (!nextItem) break;
+
+        setBackupQueue((prev) => {
+          const next = prev.map((it) =>
+            it.id === nextItem.id ? { ...it, status: 'scanning' as const, note: undefined } : it
+          );
+          backupQueueRef.current = next;
+          return next;
+        });
+
+        const outcome = await runBackupScan(
+          nextItem.adapter,
+          configRef.current,
+          false,
+          false,
+          {
+            labelOverride: nextItem.label,
+            suppressEmptyToast: true,
+            suppressSameFolderBanner: true,
+          }
+        );
+
+        foldersProcessed++;
+        totalBatchMatches += outcome.matchesFound;
+
+        setBackupQueue((prev) => {
+          const next = prev.map((it) =>
+            it.id === nextItem.id
+              ? {
+                  ...it,
+                  status: outcome.status,
+                  filesScanned: outcome.filesScanned,
+                  matchesFound: outcome.matchesFound,
+                  note: outcome.note,
+                }
+              : it
+          );
+          backupQueueRef.current = next;
+          return next;
+        });
+
+        if (outcome.status === 'cancelled' || batchCancelRef.current) {
+          setBackupQueue((prev) => {
+            const next = prev.map((it) =>
+              it.status === 'queued'
+                ? { ...it, status: 'cancelled' as const, note: 'Cancelado' }
+                : it
+            );
+            backupQueueRef.current = next;
+            return next;
+          });
+          break;
+        }
+      }
+
+      if (!batchCancelRef.current && foldersProcessed > 0) {
+        showToast(
+          totalBatchMatches > 0
+            ? `Lote completado: ${foldersProcessed} ${foldersProcessed === 1 ? 'carpeta analizada' : 'carpetas analizadas'} · ${totalBatchMatches} ${totalBatchMatches === 1 ? 'repuesto sano encontrado' : 'repuestos sanos encontrados'}.`
+            : `Lote completado: ${foldersProcessed} ${foldersProcessed === 1 ? 'carpeta analizada' : 'carpetas analizadas'} sin nuevos repuestos sanos.`
+        );
+      }
+    } finally {
+      isBatchRunningRef.current = false;
+      setIsBatchRunning(false);
+    }
+  }, [problemPhotos.length, runBackupScan, showToast]);
+
+  const handleRescanAllBackups = useCallback(() => {
+    if (isBatchRunningRef.current) return;
+    const items: BackupBatchQueueItem[] = [];
+    for (const label of scannedBackupLabels) {
+      const adapter = backupAdaptersByLabel[label];
+      if (!adapter) continue;
+      items.push({
+        id: `rescan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        label,
+        adapter,
+        status: 'queued',
+        filesScanned: 0,
+        matchesFound: 0,
+      });
+    }
+    if (items.length === 0) return;
+    backupQueueRef.current = items;
+    setBackupQueue(items);
+    void handleStartBackupBatch();
+  }, [scannedBackupLabels, backupAdaptersByLabel, handleStartBackupBatch]);
+
+  const handleCancelStep2Scan = useCallback(() => {
+    batchCancelRef.current = true;
+    abortStep2Ref.current?.abort();
+  }, []);
 
   const handleSelectUniversalPrimary = useCallback(
     (files: FileList) => {
@@ -722,7 +975,7 @@ export default function App() {
       // Clear previous matches for this backup folder immediately so the list empties and refills live
       setReplacements((prev) => prev.filter((m) => m.backupSourceLabel !== label));
       setActiveMatchId((curr) => (curr && curr.includes(`::${label}::`) ? null : curr));
-      void runBackupScan(adapter, config, false, true);
+      void runBackupScan(adapter, config, false, true, { labelOverride: label });
     },
     [scannedBackupLabels, backupAdaptersByLabel, config, runBackupScan]
   );
@@ -942,6 +1195,7 @@ export default function App() {
 
   const handleClearSession = useCallback(() => {
     abortStep1Ref.current?.abort();
+    batchCancelRef.current = true;
     abortStep2Ref.current?.abort();
     setPrimaryAdapter(null);
     setPrimaryLabel(null);
@@ -953,6 +1207,8 @@ export default function App() {
     setScannedBackupLabels([]);
     setBackupRootPaths({});
     setBackupAdaptersByLabel({});
+    backupQueueRef.current = [];
+    setBackupQueue([]);
     setActiveMatchId(null);
     simBackupRef.current = null;
     setHasSimBackup(false);
@@ -969,6 +1225,7 @@ export default function App() {
   }, [showToast]);
 
   const handleClearBackupSearch = useCallback(() => {
+    batchCancelRef.current = true;
     abortStep2Ref.current?.abort();
     setStep2Progress(IDLE_PROGRESS);
     setStep2Error(null);
@@ -977,6 +1234,8 @@ export default function App() {
     setScannedBackupLabels([]);
     setBackupRootPaths({});
     setBackupAdaptersByLabel({});
+    backupQueueRef.current = [];
+    setBackupQueue([]);
     setActiveMatchId(null);
     showToast('Búsqueda en discos secundarios limpiada.');
   }, [showToast]);
@@ -989,6 +1248,63 @@ export default function App() {
       }
     },
     [primaryLabel, problemPhotos]
+  );
+
+  const handleImportAnalysisFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const imported = parseImportedAnalysisFile(text, file.name);
+
+        abortStep1Ref.current?.abort();
+        batchCancelRef.current = true;
+        abortStep2Ref.current?.abort();
+        setPrimaryAdapter(null);
+        setPrimaryLabel(imported.primaryLabel);
+        setPrimaryRootPath(imported.primaryRootPath);
+        setPrimaryPhotos(imported.problemPhotos);
+        setStep1Progress({
+          ...IDLE_PROGRESS,
+          phase: 'done',
+          message: `Análisis importado de "${imported.primaryLabel}"`,
+          current: imported.problemPhotos.length,
+          total: imported.problemPhotos.length,
+          damagedCount: imported.problemPhotos.filter((p) => p.health === 'dañada').length,
+          suspectCount: imported.problemPhotos.filter((p) => p.health === 'sospechosa').length,
+        });
+        setStep2Progress(IDLE_PROGRESS);
+        setReplacements([]);
+        setScannedBackupLabels([]);
+        setBackupRootPaths({});
+        setBackupAdaptersByLabel({});
+        backupQueueRef.current = [];
+        setBackupQueue([]);
+        setActiveMatchId(null);
+        simBackupRef.current = null;
+        setHasSimBackup(false);
+        setStep1Error(null);
+        setStep2Error(null);
+        setSameFolderWarning(null);
+        saveProblemCatalog(
+          imported.primaryLabel,
+          imported.problemPhotos,
+          imported.primaryRootPath
+        );
+
+        const count = imported.problemPhotos.length;
+        showToast(
+          imported.hasFullFingerprints
+            ? `Análisis importado (${count} ${count === 1 ? 'foto' : 'fotos'} con problemas de "${imported.primaryLabel}") con huellas completas. Ya puedes ir directo al Paso 2.`
+            : `CSV importado (${count} ${count === 1 ? 'foto' : 'fotos'} con problemas de "${imported.primaryLabel}"). Este CSV antiguo no incluye huellas de píxeles; buscará por SHA-256, tamaño exacto y nombre.`
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo importar el archivo de análisis.';
+        setStep1Error(msg);
+        showToast(msg, 'error');
+      }
+    },
+    [showToast]
   );
 
   const primaryDisplayPath = useMemo(
@@ -1048,6 +1364,7 @@ export default function App() {
             onClearAnalysis={handleClearSession}
             onSelectUniversalFiles={handleSelectUniversalPrimary}
             onSelectNativeFolder={() => void handleSelectNativePrimary()}
+            onImportAnalysisFile={(file) => void handleImportAnalysisFile(file)}
             onLoadSimulation={() => void handleLoadSimulation()}
             onCancelScan={() => abortStep1Ref.current?.abort()}
             onGoToStep2={() => setActiveView('buscar')}
@@ -1088,13 +1405,21 @@ export default function App() {
               void runBackupScan(adapterToScan, config, true);
             }}
             hasSimulationBackup={hasSimBackup}
+            backupQueue={backupQueue}
+            isBatchRunning={isBatchRunning}
             onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
             onSelectUniversalBackup={handleSelectUniversalBackup}
             onSelectNativeBackup={() => void handleSelectNativeBackup()}
+            onEnqueueNativeBackup={() => void handleEnqueueNativeBackup()}
+            onEnqueueUniversalBackup={handleEnqueueUniversalBackup}
+            onRemoveQueuedBackup={handleRemoveQueuedBackup}
+            onClearBackupQueue={handleClearBackupQueue}
+            onStartBackupBatch={() => void handleStartBackupBatch()}
             onRescanBackup={handleRescanBackup}
+            onRescanAllBackups={handleRescanAllBackups}
             onRunSimulationBackup={handleRunSimulationBackup}
             onClearBackupSearch={handleClearBackupSearch}
-            onCancelScan={() => abortStep2Ref.current?.abort()}
+            onCancelScan={handleCancelStep2Scan}
             onGoToStep1={() => setActiveView('analizar')}
             onInspectReplacement={(id) => {
               if (isAnyScanning) return;

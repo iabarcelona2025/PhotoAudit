@@ -1,3 +1,4 @@
+import { CSV_EMBEDDED_DATA_HEADER, encodePhotoRecordForCsv } from './analysisArchive';
 import {
   composeFullFilePath,
   formatHealthLabel,
@@ -57,6 +58,7 @@ export function buildPhotosCsv(
     'Motivo_Principal',
     'Todos_Hallazgos',
     'SHA256',
+    CSV_EMBEDDED_DATA_HEADER,
   ];
 
   const rows = photos.map((p) =>
@@ -73,6 +75,7 @@ export function buildPhotosCsv(
       primaryErrorReason(p.findings),
       p.findings.map((f) => f.label).join(' | '),
       p.sha256,
+      encodePhotoRecordForCsv(p, rootPath, folderLabel),
     ]
       .map(escapeCsvCell)
       .join(',')

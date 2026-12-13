@@ -17,9 +17,13 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { SavedBackupBatchPreset } from '../engine/batchPresetStore';
+import {
+  parseBatchPresetJson,
+  SavedBackupBatchPreset,
+} from '../engine/batchPresetStore';
 import {
   BrowserFileListAdapter,
   NativeDirectoryAdapter,
@@ -170,6 +174,7 @@ export function AccountWorkspaceView({
   });
   const [manualRecoveryLabel, setManualRecoveryLabel] = useState('');
   const [manualRecoveryPath, setManualRecoveryPath] = useState('');
+  const [selectedPresetId, setSelectedPresetId] = useState('');
   const [savingSession, setSavingSession] = useState(false);
 
   // Inline quick rename & 2-click delete confirmation
@@ -179,8 +184,14 @@ export function AccountWorkspaceView({
 
   const primaryInputRef = useRef<HTMLInputElement | null>(null);
   const recoveryInputRef = useRef<HTMLInputElement | null>(null);
+  const presetFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const hasNativePicker = supportsDirectoryPicker();
+  const activeSession = recoverySessions.find((s) => s.id === activeSessionId) ?? null;
+  const effectiveSelectedPresetId =
+    savedBatchPresets.some((p) => p.id === selectedPresetId)
+      ? selectedPresetId
+      : (savedBatchPresets[0]?.id ?? '');
 
   const openNewSessionComposer = (prefillFromCurrentWorkspace: boolean) => {
     setEditingSessionId(null);
@@ -319,6 +330,101 @@ export function AccountWorkspaceView({
     });
     setManualRecoveryLabel('');
     setManualRecoveryPath('');
+  };
+
+  const mergePresetFoldersIntoDisks = (
+    existing: RecoverySessionDisk[],
+    folders: SavedBackupBatchPreset['folders'],
+    mode: 'merge' | 'replace'
+  ): RecoverySessionDisk[] => {
+    const mapped: RecoverySessionDisk[] = folders.map((f) => ({
+      label: f.label,
+      rootPath: f.rootPath,
+      kind: f.kind,
+      handle: f.handle,
+    }));
+    if (mode === 'replace') return mapped;
+
+    const next = existing.map((d) => ({ ...d }));
+    for (const incoming of mapped) {
+      const idx = next.findIndex((d) => d.label === incoming.label);
+      if (idx >= 0) {
+        next[idx] = {
+          ...next[idx],
+          rootPath: next[idx].rootPath || incoming.rootPath,
+          kind: incoming.handle ? 'native' : next[idx].kind,
+          handle: next[idx].handle ?? incoming.handle,
+        };
+      } else {
+        next.push(incoming);
+      }
+    }
+    return next;
+  };
+
+  const handleLoadPresetIntoComposer = (mode: 'merge' | 'replace') => {
+    const preset = savedBatchPresets.find((p) => p.id === effectiveSelectedPresetId);
+    if (!preset) return;
+    setRecoveryDisks((prev) => mergePresetFoldersIntoDisks(prev, preset.folders, mode));
+    const handlesCount = preset.folders.filter((f) => Boolean(f.handle)).length;
+    onToast(
+      mode === 'replace'
+        ? `Lote "${preset.name}" cargado (${preset.folders.length} ${preset.folders.length === 1 ? 'disco' : 'discos'}${handlesCount > 0 ? `, ${handlesCount} con acceso directo` : ''}).`
+        : `Discos del lote "${preset.name}" añadidos a la sesión.`
+    );
+  };
+
+  const handleImportPresetJsonToComposer = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseBatchPresetJson(text, file.name);
+      setRecoveryDisks((prev) =>
+        mergePresetFoldersIntoDisks(prev, parsed.folders, prev.length === 0 ? 'replace' : 'merge')
+      );
+      onToast(
+        `Lote "${parsed.name}" importado en la sesión (${parsed.folders.length} ${parsed.folders.length === 1 ? 'carpeta' : 'carpetas'}).`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'No se pudo importar el archivo de lote (.json).',
+        'error'
+      );
+    }
+  };
+
+  const openNewSessionWithPreset = (preset: SavedBackupBatchPreset) => {
+    setEditingSessionId(null);
+    setSessionName(
+      currentPrimaryLabel
+        ? `${currentPrimaryLabel} · ${preset.name}`
+        : `Sesión ${preset.name}`
+    );
+    setSessionNotes('');
+    setPrimaryDisk({
+      label: currentPrimaryLabel ?? '',
+      rootPath: currentPrimaryRootPath,
+      kind: currentPrimaryLabel ? currentPrimaryKind : 'none',
+    });
+    setRecoveryDisks(mergePresetFoldersIntoDisks([], preset.folders, 'replace'));
+    setSessionMatchSettings({ ...currentMatchSettings });
+    setManualRecoveryLabel('');
+    setManualRecoveryPath('');
+    setSection('sesiones');
+    setComposerOpen(true);
+  };
+
+  const handleApplyPresetToActiveSession = async (preset: SavedBackupBatchPreset) => {
+    if (!activeSession || !isVerified) return;
+    const nextDisks = mergePresetFoldersIntoDisks([], preset.folders, 'replace');
+    await onUpdateSession(activeSession.id, {
+      recoveryDisks: nextDisks,
+    });
+    onToast(
+      `Lote "${preset.name}" cargado en la sesión activa "${activeSession.name}" (${nextDisks.length} ${nextDisks.length === 1 ? 'disco' : 'discos'}).`
+    );
   };
 
   const handleSaveSessionForm = async (e: FormEvent) => {
@@ -470,8 +576,6 @@ export function AccountWorkspaceView({
       ? auditHistory
       : auditHistory.filter((ev) => ev.eventType === historyFilter);
 
-  const activeSession = recoverySessions.find((s) => s.id === activeSessionId) ?? null;
-
   return (
     <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 space-y-6">
       {/* Hidden webkitdirectory inputs for non-FSA browsers */}
@@ -490,6 +594,13 @@ export function AccountWorkspaceView({
         webkitdirectory=""
         className="hidden"
         onChange={handlePickRecoveryInput}
+      />
+      <input
+        ref={presetFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleImportPresetJsonToComposer(e)}
       />
 
       {/* Account Header Summary */}
@@ -776,15 +887,74 @@ export function AccountWorkspaceView({
                       repuestos sanos en batch.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handlePickRecoveryForSession()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
-                  >
-                    <FolderPlus className="h-3.5 w-3.5 text-[#16A34A] dark:text-[#4ADE80]" />
-                    Añadir carpeta desde disco
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => presetFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      Importar lote (.json)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePickRecoveryForSession()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#B2BCCA] bg-[#E6EBF1] px-3 py-1.5 text-xs font-semibold text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#1A1C20] dark:text-[#F1F3F5] dark:hover:bg-[#23262D]"
+                    >
+                      <FolderPlus className="h-3.5 w-3.5 text-[#16A34A] dark:text-[#4ADE80]" />
+                      Añadir carpeta desde disco
+                    </button>
+                  </div>
                 </div>
+
+                {/* Load from saved Step 2 batch presets */}
+                {savedBatchPresets.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[#16A34A]/30 bg-[#E6EBF1] p-2.5 dark:border-[#4ADE80]/25 dark:bg-[#1A1C20]">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                      <Database className="h-3.5 w-3.5 shrink-0" />
+                      <span>Cargar lote guardado:</span>
+                    </div>
+                    <select
+                      aria-label="Seleccionar lote guardado de discos"
+                      value={effectiveSelectedPresetId}
+                      onChange={(e) => setSelectedPresetId(e.target.value)}
+                      className="min-w-[200px] flex-1 rounded-md border border-[#B2BCCA] bg-[#F4F7FB] px-2.5 py-1.5 text-xs text-[#14171F] outline-none focus:border-[#2563EB] dark:border-[#323640] dark:bg-[#121316] dark:text-[#F1F3F5]"
+                    >
+                      {savedBatchPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} ({preset.folders.length}{' '}
+                          {preset.folders.length === 1 ? 'carpeta' : 'carpetas'})
+                        </option>
+                      ))}
+                    </select>
+                    {recoveryDisks.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleLoadPresetIntoComposer('replace')}
+                        className="rounded-md bg-[#16A34A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D]"
+                      >
+                        Cargar discos en sesión
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleLoadPresetIntoComposer('merge')}
+                          className="rounded-md bg-[#16A34A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D]"
+                        >
+                          Añadir lote
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadPresetIntoComposer('replace')}
+                          className="rounded-md border border-[#B2BCCA] bg-[#F4F7FB] px-2.5 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#CED5DF] dark:border-[#323640] dark:bg-[#23262D] dark:text-[#F1F3F5] dark:hover:bg-[#2C313A]"
+                        >
+                          Sustituir lista
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Manual entry row for disconnected disks */}
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -1518,7 +1688,7 @@ export function AccountWorkspaceView({
                     className="rounded-xl border border-[#B6C5DC] bg-[#EFF3F8] p-4 dark:border-[#394356] dark:bg-[#242A36]"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <h3 className="truncate text-sm font-bold text-[#14171F] dark:text-[#F1F3F5]">
                           {preset.name}
                         </h3>
@@ -1538,13 +1708,33 @@ export function AccountWorkspaceView({
                           ))}
                         </div>
                       </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void onLoadBatchPreset(preset.id)}
-                        className="shrink-0 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                        className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                       >
                         Cargar en Paso 2
                       </button>
+                      {activeSession && isVerified && (
+                        <button
+                          type="button"
+                          onClick={() => void handleApplyPresetToActiveSession(preset)}
+                          className="rounded-lg border border-[#16A34A]/45 bg-[#16A34A]/10 px-3 py-1.5 text-xs font-semibold text-[#15803D] hover:bg-[#16A34A]/20 dark:border-[#4ADE80]/40 dark:text-[#4ADE80]"
+                        >
+                          Cargar en sesión activa ({activeSession.name})
+                        </button>
+                      )}
+                      {isVerified && (
+                        <button
+                          type="button"
+                          onClick={() => openNewSessionWithPreset(preset)}
+                          className="rounded-lg border border-[#B6C5DC] bg-[#F4F7FB] px-3 py-1.5 text-xs font-medium text-[#14171F] hover:bg-[#E7EDF6] dark:border-[#424D63] dark:bg-[#2B3343] dark:text-[#F1F3F5] dark:hover:bg-[#333D50]"
+                        >
+                          Crear sesión con este lote
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

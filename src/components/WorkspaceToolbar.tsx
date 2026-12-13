@@ -6,6 +6,7 @@ interface WorkspaceToolbarProps {
   primaryDisplayPath: string | null;
   totalPrimary: number;
   problemCount: number;
+  coveredProblemCount: number;
   replacementsCount: number;
   activeSessionName: string | null;
   onJumpSessions: () => void;
@@ -22,6 +23,7 @@ export function WorkspaceToolbar({
   primaryDisplayPath,
   totalPrimary,
   problemCount,
+  coveredProblemCount,
   replacementsCount,
   activeSessionName,
   onJumpSessions,
@@ -90,7 +92,9 @@ export function WorkspaceToolbar({
                     onClick={onJumpReplacements}
                     className="font-semibold text-[#2563EB] hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline dark:text-[#60A5FA]"
                   >
-                    {replacementsCount} repuestos encontrados
+                    {replacementsCount > coveredProblemCount
+                      ? `${coveredProblemCount}/${problemCount} con repuesto (${replacementsCount} candidatos)`
+                      : `${coveredProblemCount}/${problemCount} con repuesto`}
                   </button>
                 </>
               )}

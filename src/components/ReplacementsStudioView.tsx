@@ -24,7 +24,10 @@ import {
   triggerTextDownload,
 } from '../engine/csvExport';
 import { extractLargestEmbeddedJpeg } from '../engine/forensicAnalyzer';
-import { resolveReplacementTargetPath } from '../engine/replacementMatcher';
+import {
+  pickBestCandidatePerProblem,
+  resolveReplacementTargetPath,
+} from '../engine/replacementMatcher';
 import {
   composeDisplayFolderPath,
   formatBytes,
@@ -227,6 +230,10 @@ export function ReplacementsStudioView({
     };
   }, []);
 
+  const lastAnchorIdRef = useRef<string | null>(null);
+  const lastAnchorCheckedRef = useRef<boolean>(true);
+  const shiftHeldRef = useRef<boolean>(false);
+
   const visibleList = useMemo(
     () =>
       showDiscarded
@@ -242,6 +249,27 @@ export function ReplacementsStudioView({
       ),
     [visibleList]
   );
+
+  const bestEligibleMatches = useMemo(
+    () => pickBestCandidatePerProblem(eligibleForBatch),
+    [eligibleForBatch]
+  );
+
+  const bestEligibleIdSet = useMemo(
+    () => new Set(bestEligibleMatches.map((r) => r.id)),
+    [bestEligibleMatches]
+  );
+
+  const eligibleCountByProblemId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of eligibleForBatch) {
+      counts.set(r.problemPhoto.id, (counts.get(r.problemPhoto.id) ?? 0) + 1);
+    }
+    return counts;
+  }, [eligibleForBatch]);
+
+  const hasMultipleCandidatesPerPhoto =
+    eligibleForBatch.length > bestEligibleMatches.length;
 
   // Automatically drop any replaced or discarded item from batch selection
   useEffect(() => {
@@ -266,22 +294,92 @@ export function ReplacementsStudioView({
   );
 
   const allEligibleSelected =
-    eligibleForBatch.length > 0 && selectedBatchMatches.length === eligibleForBatch.length;
+    bestEligibleMatches.length > 0 &&
+    bestEligibleMatches.every((r) => selectedBatchIds.has(r.id));
 
-  const toggleBatchItem = (id: string) => {
+  const toggleBatchItem = (id: string, isShiftRange = false) => {
+    const targetItem = visibleList.find((r) => r.id === id);
+    if (!targetItem || targetItem.status === 'replaced_on_disk' || targetItem.status === 'discarded') {
+      return;
+    }
+
+    const anchorId = lastAnchorIdRef.current;
+    if (isShiftRange && anchorId) {
+      const anchorIdx = visibleList.findIndex((r) => r.id === anchorId);
+      const targetIdx = visibleList.findIndex((r) => r.id === id);
+      if (anchorIdx >= 0 && targetIdx >= 0) {
+        const from = Math.min(anchorIdx, targetIdx);
+        const to = Math.max(anchorIdx, targetIdx);
+        const rangeEligible = visibleList
+          .slice(from, to + 1)
+          .filter((r) => r.status !== 'replaced_on_disk' && r.status !== 'discarded');
+        const shouldCheck = lastAnchorCheckedRef.current;
+
+        setSelectedBatchIds((prev) => {
+          const next = new Set(prev);
+          if (shouldCheck) {
+            // Keep at most 1 best candidate per damaged photo in the selected range,
+            // honoring the user's explicit endpoint click if its photo has alternatives in range.
+            const bestInRange = pickBestCandidatePerProblem(rangeEligible);
+            const winnersByProblem = new Map<string, ReplacementCandidate>();
+            for (const w of bestInRange) {
+              winnersByProblem.set(w.problemPhoto.id, w);
+            }
+            winnersByProblem.set(targetItem.problemPhoto.id, targetItem);
+
+            // Clear any previously checked sibling candidates for the affected damaged photos
+            const affectedProblemIds = new Set(winnersByProblem.keys());
+            for (const existing of eligibleForBatch) {
+              if (affectedProblemIds.has(existing.problemPhoto.id)) {
+                next.delete(existing.id);
+              }
+            }
+            for (const winner of winnersByProblem.values()) {
+              next.add(winner.id);
+            }
+          } else {
+            for (const r of rangeEligible) {
+              next.delete(r.id);
+            }
+          }
+          return next;
+        });
+
+        lastAnchorIdRef.current = id;
+        return;
+      }
+    }
+
+    const willCheck = !selectedBatchIds.has(id);
     setSelectedBatchIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (willCheck) {
+        // Ensure at most one candidate is checked per damaged photo (swap to the user's chosen copy)
+        for (const existing of eligibleForBatch) {
+          if (existing.problemPhoto.id === targetItem.problemPhoto.id) {
+            next.delete(existing.id);
+          }
+        }
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
       return next;
     });
+    lastAnchorIdRef.current = id;
+    lastAnchorCheckedRef.current = willCheck;
   };
 
   const toggleSelectAllBatch = () => {
     if (allEligibleSelected) {
       setSelectedBatchIds(new Set());
+      lastAnchorIdRef.current = null;
+      lastAnchorCheckedRef.current = false;
     } else {
-      setSelectedBatchIds(new Set(eligibleForBatch.map((r) => r.id)));
+      // Automatically select only the single best healthy candidate per damaged photo
+      setSelectedBatchIds(new Set(bestEligibleMatches.map((r) => r.id)));
+      lastAnchorIdRef.current = bestEligibleMatches[0]?.id ?? null;
+      lastAnchorCheckedRef.current = true;
     }
   };
 
@@ -720,7 +818,14 @@ export function ReplacementsStudioView({
           {eligibleForBatch.length > 0 && (
             <div className="space-y-2 rounded-lg border border-[#C1C9D6] bg-[#D7DCE4] p-2 text-[11px] dark:border-[#282B33] dark:bg-[#121316]">
               <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#14171F] dark:text-[#E2E6EE]">
+                <label
+                  title={
+                    hasMultipleCandidatesPerPhoto
+                      ? 'Selecciona automáticamente la mejor copia sana por cada foto dañada (mayor calidad y resolución), sin sobrescribir dos veces.'
+                      : 'Seleccionar todas las fotos pendientes para sustitución en lote'
+                  }
+                  className="inline-flex cursor-pointer select-none items-center gap-1.5 font-medium text-[#14171F] dark:text-[#E2E6EE]"
+                >
                   <input
                     type="checkbox"
                     checked={allEligibleSelected}
@@ -731,7 +836,9 @@ export function ReplacementsStudioView({
                   <span>
                     {allEligibleSelected
                       ? 'Quitar selección'
-                      : `Seleccionar todas (${eligibleForBatch.length})`}
+                      : hasMultipleCandidatesPerPhoto
+                        ? `Seleccionar mejores (${bestEligibleMatches.length})`
+                        : `Seleccionar todas (${bestEligibleMatches.length})`}
                   </span>
                 </label>
                 {selectedBatchMatches.length > 0 && (
@@ -740,6 +847,12 @@ export function ReplacementsStudioView({
                   </span>
                 )}
               </div>
+
+              <p className="text-[10px] leading-snug text-[#47505E] dark:text-[#8A92A0]">
+                {hasMultipleCandidatesPerPhoto
+                  ? '1 mejor copia por foto dañada · Mayús + clic para rango'
+                  : 'Mayús + clic en la lista para seleccionar un rango'}
+              </p>
 
               <button
                 type="button"
@@ -755,13 +868,17 @@ export function ReplacementsStudioView({
             </div>
           )}
 
-          <ul ref={queueListRef} className="max-h-[600px] space-y-1.5 overflow-y-auto scroll-smooth pr-0.5">
+          <ul ref={queueListRef} className="max-h-[600px] space-y-1.5 overflow-y-auto scroll-smooth pr-0.5 select-none">
             {visibleList.map((m) => {
               const selected = activeMatch?.id === m.id;
               const isReplaced = m.status === 'replaced_on_disk';
               const isLastDone = lastCompletedId === m.id && !selected;
               const isDiscarded = m.status === 'discarded';
               const isCheckedForBatch = selectedBatchIds.has(m.id);
+              const candidateCountForThisPhoto =
+                eligibleCountByProblemId.get(m.problemPhoto.id) ?? 0;
+              const isBestOfMultiple =
+                candidateCountForThisPhoto > 1 && bestEligibleIdSet.has(m.id);
               const isExactName =
                 m.problemPhoto.name.trim().toLowerCase() ===
                 m.replacementPhoto.name.trim().toLowerCase();
@@ -789,9 +906,23 @@ export function ReplacementsStudioView({
                     <input
                       type="checkbox"
                       aria-label={`Seleccionar ${m.problemPhoto.name} para sustitución en lote`}
+                      title="Clic para seleccionar · Mayús + clic para seleccionar un rango"
                       checked={isReplaced ? true : isCheckedForBatch}
                       disabled={isReplaced || isDiscarded || Boolean(batchProgress)}
-                      onChange={() => toggleBatchItem(m.id)}
+                      onMouseDown={(e) => {
+                        shiftHeldRef.current = e.shiftKey;
+                      }}
+                      onKeyDown={(e) => {
+                        shiftHeldRef.current = e.shiftKey;
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        shiftHeldRef.current = e.shiftKey;
+                      }}
+                      onChange={() => {
+                        toggleBatchItem(m.id, shiftHeldRef.current);
+                        shiftHeldRef.current = false;
+                      }}
                       className={`h-3.5 w-3.5 shrink-0 ${
                         isReplaced
                           ? 'cursor-not-allowed accent-[#9BA1AE]'
@@ -835,7 +966,18 @@ export function ReplacementsStudioView({
                               : 'text-[#47505E] dark:text-[#9BA1AE]'
                           }`}
                         >
-                          {isReplaced ? '✓ Sustituida en disco' : formatReplacementStatus(m.status)}
+                          {isReplaced ? (
+                            '✓ Sustituida en disco'
+                          ) : (
+                            <>
+                              {formatReplacementStatus(m.status)}
+                              {isBestOfMultiple && (
+                                <span className="ml-1 font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                                  · Mejor ({candidateCountForThisPhoto})
+                                </span>
+                              )}
+                            </>
+                          )}
                         </p>
                       </div>
                     </button>

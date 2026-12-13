@@ -1050,3 +1050,95 @@ export async function executeSafeReplacementOnDisk(
     ? `Foto buena copiada y sustituida como "${targetWritePath}" (respaldo en ${quarantineTarget})`
     : `Foto buena copiada y sustituida directamente como "${targetWritePath}"`;
 }
+
+function getMatchMethodQualityTier(match: ReplacementCandidate): number {
+  switch (match.matchMethod) {
+    case 'sha256':
+      return 0;
+    case 'binary_chunks':
+      return 1;
+    case 'dhash':
+    case 'dhash_top':
+    case 'exif_thumb':
+      return 2;
+    case 'exif_shot':
+      return 3;
+    case 'exact_size':
+    case 'file_timestamp':
+      return 4;
+    case 'filename':
+      // If a filename match also has a strong visual dHash confirmation, treat it as visual tier
+      return match.hammingDistance !== null && match.hammingDistance <= 10 ? 2 : 5;
+  }
+}
+
+/**
+ * Compares two healthy replacement candidates for the SAME damaged photo.
+ * Returns < 0 when `a` is a better replacement than `b`.
+ * Priority: user-confirmed > match quality tier > clear visual closeness > higher resolution > larger byte size > tighter dHash > exact same filename.
+ */
+export function compareReplacementQuality(
+  a: ReplacementCandidate,
+  b: ReplacementCandidate
+): number {
+  // 1. Respect explicit user confirmation
+  const aConfirmed = a.status === 'confirmed' ? 0 : 1;
+  const bConfirmed = b.status === 'confirmed' ? 0 : 1;
+  if (aConfirmed !== bConfirmed) return aConfirmed - bConfirmed;
+
+  // 2. Match evidence quality tier
+  const aTier = getMatchMethodQualityTier(a);
+  const bTier = getMatchMethodQualityTier(b);
+  if (aTier !== bTier) return aTier - bTier;
+
+  // 3. Within visual tier, noticeably stronger visual similarity wins
+  if (
+    aTier === 2 &&
+    a.hammingDistance !== null &&
+    b.hammingDistance !== null &&
+    Math.abs(a.hammingDistance - b.hammingDistance) >= 4
+  ) {
+    return a.hammingDistance - b.hammingDistance;
+  }
+
+  // 4. Higher pixel resolution (width * height)
+  const aPixels = (a.replacementPhoto.width || 0) * (a.replacementPhoto.height || 0);
+  const bPixels = (b.replacementPhoto.width || 0) * (b.replacementPhoto.height || 0);
+  if (aPixels !== bPixels) return bPixels - aPixels;
+
+  // 5. Larger file size (less compression / richer original)
+  if (a.replacementPhoto.size !== b.replacementPhoto.size) {
+    return b.replacementPhoto.size - a.replacementPhoto.size;
+  }
+
+  // 6. Tighter dHash tie-breaker
+  if (a.hammingDistance !== null && b.hammingDistance !== null && a.hammingDistance !== b.hammingDistance) {
+    return a.hammingDistance - b.hammingDistance;
+  }
+
+  // 7. Exact same filename
+  const aExact =
+    a.problemPhoto.name.trim().toLowerCase() === a.replacementPhoto.name.trim().toLowerCase() ? 0 : 1;
+  const bExact =
+    b.problemPhoto.name.trim().toLowerCase() === b.replacementPhoto.name.trim().toLowerCase() ? 0 : 1;
+  return aExact - bExact;
+}
+
+/**
+ * Given a list of replacement candidates, keeps at most ONE candidate per unique damaged photo
+ * (`problemPhoto.id`) — always selecting the highest-quality candidate while preserving list order.
+ */
+export function pickBestCandidatePerProblem(
+  candidates: ReplacementCandidate[]
+): ReplacementCandidate[] {
+  const bestByProblem = new Map<string, ReplacementCandidate>();
+  for (const cand of candidates) {
+    const pid = cand.problemPhoto.id;
+    const prev = bestByProblem.get(pid);
+    if (!prev || compareReplacementQuality(cand, prev) < 0) {
+      bestByProblem.set(pid, cand);
+    }
+  }
+  const winnerIds = new Set(Array.from(bestByProblem.values()).map((c) => c.id));
+  return candidates.filter((c) => winnerIds.has(c.id));
+}

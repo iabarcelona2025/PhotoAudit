@@ -63,6 +63,7 @@ import {
   executeSafeReplacementOnDisk,
   findMatchesForBackupCandidate,
   isUsableHealthyBackup,
+  pickBestCandidatePerProblem,
 } from './engine/replacementMatcher';
 import { ScanEtaTracker } from './engine/scanEta';
 import {
@@ -387,6 +388,11 @@ export default function App() {
   const activeReplacements = useMemo(
     () => replacements.filter((r) => r.status !== 'discarded'),
     [replacements]
+  );
+
+  const coveredProblemCount = useMemo(
+    () => new Set(activeReplacements.map((r) => r.problemPhoto.id)).size,
+    [activeReplacements]
   );
 
   const pendingReplacementsCount = useMemo(
@@ -1675,11 +1681,23 @@ export default function App() {
           keepQuarantineBackup
         );
         setReplacements((prev) =>
-          prev.map((m) =>
-            m.id === match.id
-              ? { ...m, status: 'replaced_on_disk', actionNote: note }
-              : m
-          )
+          prev.map((m) => {
+            if (m.id === match.id) {
+              return { ...m, status: 'replaced_on_disk', actionNote: note };
+            }
+            if (
+              m.problemPhoto.id === match.problemPhoto.id &&
+              m.status !== 'replaced_on_disk' &&
+              m.status !== 'discarded'
+            ) {
+              return {
+                ...m,
+                status: 'discarded',
+                actionNote: 'Foto ya sustituida con otro repuesto',
+              };
+            }
+            return m;
+          })
         );
         showToast(
           keepQuarantineBackup
@@ -1744,9 +1762,10 @@ export default function App() {
 
   const handleReplaceBatchOnDisk = useCallback(
     async (matches: ReplacementCandidate[], keepQuarantineBackup = true) => {
-      const eligible = matches.filter(
+      const eligibleRaw = matches.filter(
         (m) => m.status !== 'replaced_on_disk' && m.status !== 'discarded'
       );
+      const eligible = pickBestCandidatePerProblem(eligibleRaw);
       if (eligible.length === 0) return;
 
       let targetPrimary = primaryAdapter;
@@ -1799,11 +1818,23 @@ export default function App() {
           );
           succeeded++;
           setReplacements((prev) =>
-            prev.map((m) =>
-              m.id === match.id
-                ? { ...m, status: 'replaced_on_disk', actionNote: note }
-                : m
-            )
+            prev.map((m) => {
+              if (m.id === match.id) {
+                return { ...m, status: 'replaced_on_disk', actionNote: note };
+              }
+              if (
+                m.problemPhoto.id === match.problemPhoto.id &&
+                m.status !== 'replaced_on_disk' &&
+                m.status !== 'discarded'
+              ) {
+                return {
+                  ...m,
+                  status: 'discarded',
+                  actionNote: 'Foto ya sustituida en lote con el mejor repuesto',
+                };
+              }
+              return m;
+            })
           );
         } catch {
           failed++;
@@ -2114,6 +2145,53 @@ export default function App() {
     [isVerified, recordCloudActivity, showToast, theme, user]
   );
 
+  const syncRecoveryDisksToStep2Queue = useCallback(
+    async (disks: RecoverySessionDisk[]): Promise<{ total: number; readyCount: number }> => {
+      const nextRootPaths: Record<string, string> = {};
+      const restoredQueue: BackupBatchQueueItem[] = [];
+      let readyCount = 0;
+
+      for (const disk of disks) {
+        let adapter: DirectoryAdapter | null = null;
+        let needsReconnect = false;
+        if (disk.handle) {
+          const granted = await ensureReadPermission(disk.handle);
+          if (granted) {
+            adapter = new NativeDirectoryAdapter(disk.handle);
+            readyCount++;
+          } else {
+            needsReconnect = true;
+          }
+        } else if (backupAdaptersByLabel[disk.label]) {
+          adapter = backupAdaptersByLabel[disk.label];
+          readyCount++;
+        } else {
+          needsReconnect = true;
+        }
+        if (disk.rootPath) nextRootPaths[disk.label] = disk.rootPath;
+        restoredQueue.push({
+          id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          label: disk.label,
+          adapter,
+          status: 'queued',
+          filesScanned: 0,
+          matchesFound: 0,
+          rootPath: disk.rootPath,
+          needsReconnect,
+          note: needsReconnect ? 'Pulsa Reconectar para volver a darle acceso' : undefined,
+        });
+      }
+
+      if (Object.keys(nextRootPaths).length > 0) {
+        setBackupRootPaths((prev) => ({ ...prev, ...nextRootPaths }));
+      }
+      backupQueueRef.current = restoredQueue;
+      setBackupQueue(restoredQueue);
+      return { total: restoredQueue.length, readyCount };
+    },
+    [backupAdaptersByLabel]
+  );
+
   const handleUpdateRecoverySession = useCallback(
     async (sessionId: string, patch: UpdateRecoverySessionPatch) => {
       if (!user || !isVerified) return;
@@ -2156,6 +2234,13 @@ export default function App() {
             )
             .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
         );
+        if (
+          patch.recoveryDisks !== undefined &&
+          sessionId === activeSessionIdRef.current &&
+          !isBatchRunningRef.current
+        ) {
+          await syncRecoveryDisksToStep2Queue(patch.recoveryDisks);
+        }
         showToast(
           patch.name && Object.keys(patch).length === 1
             ? `Sesión renombrada a "${patch.name}".`
@@ -2168,7 +2253,7 @@ export default function App() {
         );
       }
     },
-    [isVerified, showToast, user]
+    [isVerified, showToast, syncRecoveryDisksToStep2Queue, user]
   );
 
   const handleDeleteRecoverySession = useCallback(
@@ -2211,56 +2296,17 @@ export default function App() {
       }
 
       // Restore all recovery disks into Step 2 batch queue
-      const nextRootPaths: Record<string, string> = {};
-      const restoredQueue: BackupBatchQueueItem[] = [];
-      let readyCount = 0;
-
-      for (const disk of sess.recoveryDisks) {
-        let adapter: DirectoryAdapter | null = null;
-        let needsReconnect = false;
-        if (disk.handle) {
-          const granted = await ensureReadPermission(disk.handle);
-          if (granted) {
-            adapter = new NativeDirectoryAdapter(disk.handle);
-            readyCount++;
-          } else {
-            needsReconnect = true;
-          }
-        } else if (backupAdaptersByLabel[disk.label]) {
-          adapter = backupAdaptersByLabel[disk.label];
-          readyCount++;
-        } else {
-          needsReconnect = true;
-        }
-        if (disk.rootPath) nextRootPaths[disk.label] = disk.rootPath;
-        restoredQueue.push({
-          id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          label: disk.label,
-          adapter,
-          status: 'queued',
-          filesScanned: 0,
-          matchesFound: 0,
-          rootPath: disk.rootPath,
-          needsReconnect,
-          note: needsReconnect ? 'Pulsa Reconectar para volver a darle acceso' : undefined,
-        });
-      }
-
-      if (Object.keys(nextRootPaths).length > 0) {
-        setBackupRootPaths((prev) => ({ ...prev, ...nextRootPaths }));
-      }
-      backupQueueRef.current = restoredQueue;
-      setBackupQueue(restoredQueue);
+      const { total, readyCount } = await syncRecoveryDisksToStep2Queue(sess.recoveryDisks);
       setActiveView(jumpToStep);
 
       const simPct = Math.round(((64 - sess.matchSettings.maxDHashDistance) / 64) * 100);
       showToast(
-        restoredQueue.length > 0
-          ? `Sesión "${sess.name}" activada (${readyCount}/${restoredQueue.length} discos listos · Similitud ≥ ${simPct}%).`
+        total > 0
+          ? `Sesión "${sess.name}" activada (${readyCount}/${total} discos listos · Similitud ≥ ${simPct}%).`
           : `Sesión "${sess.name}" activada (Similitud ≥ ${simPct}%).`
       );
     },
-    [backupAdaptersByLabel, recoverySessions, showToast]
+    [recoverySessions, showToast, syncRecoveryDisksToStep2Queue]
   );
 
   // Step 2 matching control updates: when a session is active, update & debounce-save that session's own properties
@@ -2506,6 +2552,7 @@ export default function App() {
         primaryDisplayPath={primaryDisplayPath}
         totalPrimary={primaryPhotos.length}
         problemCount={problemPhotos.length}
+        coveredProblemCount={coveredProblemCount}
         replacementsCount={activeReplacements.length}
         activeSessionName={activeSession?.name ?? null}
         onJumpSessions={() => setActiveView('cuenta')}
